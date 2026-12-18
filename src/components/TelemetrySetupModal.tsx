@@ -51,7 +51,7 @@ export const TelemetrySetupModal: React.FC<TelemetrySetupModalProps> = ({
     allowedOrigins:
       typeof window !== 'undefined' && window.location.origin.startsWith('http')
         ? window.location.origin
-        : 'https://my.buugoo.com',
+        : 'https://xg.buugoo.com',
     minSamples: 5,
     workers: 4,
   }));
@@ -349,7 +349,7 @@ export const TelemetrySetupModal: React.FC<TelemetrySetupModalProps> = ({
               <input
                 value={form.allowedOrigins}
                 onChange={(e) => setForm((f) => ({ ...f, allowedOrigins: e.target.value }))}
-                placeholder="https://my.buugoo.com"
+                placeholder="https://xg.buugoo.com"
                 className={INPUT_CLS}
               />
             </label>

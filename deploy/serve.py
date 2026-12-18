@@ -642,7 +642,7 @@ class AsyncHttpServer:
         keep_alive: bool,
     ) -> None:
         svc = self.telemetry
-        allowed_origins = svc.cfg.allowed_origins if svc else ("https://my.buugoo.com",)
+        allowed_origins = svc.cfg.allowed_origins if svc else ("https://xg.buugoo.com",)
         if origin_header and not is_origin_allowed_for_host(
             origin_header, host_header, allowed_origins
         ):
@@ -852,7 +852,7 @@ class AsyncHttpServer:
         peer_ip: str,
         keep_alive: bool,
     ) -> None:
-        origins_raw = os.environ.get("TELEMETRY_ALLOWED_ORIGINS", "https://my.buugoo.com")
+        origins_raw = os.environ.get("TELEMETRY_ALLOWED_ORIGINS", "https://xg.buugoo.com")
         allowed_origins = (
             self.telemetry.cfg.allowed_origins
             if self.telemetry is not None

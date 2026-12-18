@@ -88,7 +88,7 @@ class TelemetryConfig:
     mysql_database: str = "xigai_telemetry"
     salt: str = "xigai-default-salt-change-me"
     admin_token: str = ""
-    allowed_origins: tuple[str, ...] = ("https://my.buugoo.com",)
+    allowed_origins: tuple[str, ...] = ("https://xg.buugoo.com",)
     min_samples: int = 5
     value_min_answers: int = 10
     value_min_votes: int = 5
@@ -101,7 +101,7 @@ class TelemetryConfig:
     def from_env(cls) -> "TelemetryConfig":
         raw_enabled = os.environ.get("TELEMETRY_ENABLED", "0").strip().lower()
         enabled = raw_enabled in ("1", "true", "yes", "on")
-        origins_raw = os.environ.get("TELEMETRY_ALLOWED_ORIGINS", "https://my.buugoo.com")
+        origins_raw = os.environ.get("TELEMETRY_ALLOWED_ORIGINS", "https://xg.buugoo.com")
         origins = tuple(o.strip().rstrip("/") for o in origins_raw.split(",") if o.strip())
         return cls(
             enabled=enabled,
@@ -224,7 +224,7 @@ def is_setup_locked(env_path: Path) -> bool:
 def is_origin_allowed_for_host(
     origin: str,
     host_header: str,
-    allowed_origins: tuple[str, ...] = ("https://my.buugoo.com",),
+    allowed_origins: tuple[str, ...] = ("https://xg.buugoo.com",),
 ) -> bool:
     if not origin:
         return True
@@ -411,7 +411,7 @@ def write_locked_telemetry_env(
     mysql_pass = _clean(params.get("mysqlPassword")) if mysql_enabled else ""
     mysql_db = _clean(params.get("mysqlDatabase") or "xigai_telemetry")
 
-    allowed_origins = _clean(params.get("allowedOrigins") or "https://my.buugoo.com")
+    allowed_origins = _clean(params.get("allowedOrigins") or "https://xg.buugoo.com")
     min_samples = max(1, min(100, int(params.get("minSamples") or 5)))
     workers = max(1, min(16, int(params.get("workers") or 4)))
 

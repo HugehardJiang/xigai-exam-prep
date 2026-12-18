@@ -216,7 +216,7 @@ class TelemetryHttpEndToEndTests(unittest.TestCase):
             cfg = te.TelemetryConfig(
                 enabled=True,
                 admin_token="secret-test-token",
-                allowed_origins=("https://my.buugoo.com",),
+                allowed_origins=("https://xg.buugoo.com",),
                 min_samples=3,
             )
             svc = te.TelemetryService(cfg, catalog)
@@ -281,7 +281,7 @@ class TelemetryHttpEndToEndTests(unittest.TestCase):
                         "POST",
                         "/api/telemetry/events",
                         body=payload,
-                        headers={"Content-Type": "application/json", "Origin": "https://my.buugoo.com"},
+                        headers={"Content-Type": "application/json", "Origin": "https://xg.buugoo.com"},
                     )
                     self.assertEqual(st, 202)
 
@@ -444,7 +444,7 @@ class TelemetrySetupAndCliTests(unittest.TestCase):
                         "redisPassword": "super-secret-redis-pw",
                         "redisDb": 0,
                         "mysqlEnabled": False,
-                        "allowedOrigins": "https://my.buugoo.com",
+                        "allowedOrigins": "https://xg.buugoo.com",
                         "minSamples": 5,
                         "workers": 4,
                     }).encode("utf-8")
