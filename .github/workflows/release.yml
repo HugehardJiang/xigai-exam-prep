@@ -33,12 +33,12 @@ jobs:
       - run: npm run lint
       - run: npm run format:check
       - run: npm test
+      - run: npm run build
       - run: python3 -m unittest scripts/test_data_integrity.py
       - run: python3 -m unittest scripts/test_telemetry_engine.py
       - run: python3 -m unittest scripts/test_sync_engine.py
       - run: bash -n deploy/install.sh
       - run: python3 -m py_compile deploy/serve.py deploy/telemetry_engine.py deploy/sync_engine.py scripts/package_release.py
-      - run: npm run build
 
       - name: Package release artifacts
         env:
