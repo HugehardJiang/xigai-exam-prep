@@ -173,12 +173,16 @@ class DataIntegrityTests(unittest.TestCase):
 
         jingxuan_qs = [q for q in q_data["questions"] if q["bankId"] == "jingxuan"]
         self.assertGreater(len(jingxuan_qs), 0)
-        self.assertLessEqual(len(jingxuan_qs), 450, f"jingxuan exceeds 450 items: {len(jingxuan_qs)}")
+        self.assertLessEqual(len(jingxuan_qs), 650, f"jingxuan exceeds 650 items: {len(jingxuan_qs)}")
 
         single_cnt = sum(1 for q in jingxuan_qs if q["type"] == "single")
         multi_cnt = sum(1 for q in jingxuan_qs if q["type"] == "multiple")
         self.assertGreaterEqual(single_cnt, 50, "jingxuan must have >= 50 single-choice questions")
         self.assertGreaterEqual(multi_cnt, 10, "jingxuan must have >= 10 multiple-choice questions")
+
+        all_chapter_ids = {ch["id"] for ch in q_data["chapters"]}
+        covered_chapters = {q["chapterId"] for q in jingxuan_qs}
+        self.assertEqual(covered_chapters, all_chapter_ids, "jingxuan must cover 100% of chapters")
 
         all_section_ids = {sec["id"] for ch in q_data["chapters"] for sec in ch["sections"]}
         covered_sections = {q["sectionId"] for q in jingxuan_qs}
@@ -191,6 +195,30 @@ class DataIntegrityTests(unittest.TestCase):
         }
         covered_points = {pid for q in jingxuan_qs for pid in (q.get("notePointIds") or [])}
         self.assertEqual(covered_points, all_point_ids, "jingxuan must cover 100% of knowledge points")
+
+    def test_no_watermarks_in_questions_and_notes(self) -> None:
+        forbidden = (
+            "思政有困难",
+            "戴旭昊",
+            "mengyangxiaoyue",
+            "2297868122",
+            "3819202725",
+            "为我投票",
+            "代写",
+            "夹带太多私货",
+            "momofish",
+            "20¥",
+            "15¥",
+            "10¥",
+        )
+        for filename in ("questions.json", "knowledge_notes.json"):
+            text = (SRC_DATA / filename).read_text(encoding="utf-8").lower()
+            for marker in forbidden:
+                self.assertNotIn(
+                    marker.lower(),
+                    text,
+                    f"Forbidden watermark/ad substring {marker!r} found in {filename}",
+                )
 
 
 if __name__ == "__main__":

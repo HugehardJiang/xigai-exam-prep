@@ -143,8 +143,34 @@ def encrypt_vault_payload(payload: dict, passcode: str, iterations: int = 100_00
 # PDF extraction helpers
 # ---------------------------------------------------------------------------
 
-SELLER_HEADER_RE = re.compile(r"思政有困难|戴旭昊|mengyangxiaoyue|支持正版|认准正品")
+SELLER_HEADER_RE = re.compile(
+    r"思政有困难|戴旭昊|mengyangxiaoyue|2297868122|3819202725|为我投票|"
+    r"专业思政代写|夹带太多私货|支持正版|认准正品|版权所有严禁私自转发打印|"
+    r"MoMoFish|momofish|20¥|15¥|10¥|打包=一份",
+    re.IGNORECASE,
+)
 PURE_PAGE_NUM_RE = re.compile(r"^\d{1,2}$")
+PUA_BULLET_RE = re.compile(r"[\ue000-\uf8ff\ufe0e\ufe0f\u2b06]")
+
+WATERMARK_FORBIDDEN_SUBSTRINGS = (
+    "思政有困难",
+    "戴旭昊",
+    "mengyangxiaoyue",
+    "2297868122",
+    "3819202725",
+    "为我投票",
+    "代写",
+    "夹带太多私货",
+    "momofish",
+    "20¥",
+    "15¥",
+    "10¥",
+)
+
+
+def clean_pdf_glyphs(text: str) -> str:
+    text = text.replace("\uf022", "→")
+    return PUA_BULLET_RE.sub("", text)
 
 
 def decode_zip_filename(info: zipfile.ZipInfo) -> str:
@@ -184,20 +210,22 @@ def coalesce_runs(runs: list[dict]) -> list[dict]:
     return merged
 
 
-def extract_page_lines(page: pymupdf.Page, *, detect_blue: bool = False) -> list[dict]:
+def extract_page_lines(
+    page: pymupdf.Page, *, detect_blue: bool = False, detect_red: bool = False
+) -> list[dict]:
     """Return logical visual lines with styled runs and bounding-box geometry."""
     flags = pymupdf.TEXTFLAGS_DICT | getattr(pymupdf, "TEXT_COLLECT_STYLES", 0)
     data = page.get_text("dict", flags=flags)
     width = float(page.rect.width)
     height = float(page.rect.height)
-    lines_out: list[dict] = []
+    raw_lines: list[dict] = []
     for block in data.get("blocks", []):
         for line in block.get("lines", []):
             x0, y0, x1, y1 = (float(v) for v in line["bbox"])
             runs: list[dict] = []
             max_size = 0.0
             for span in line.get("spans", []):
-                txt = span.get("text", "")
+                txt = clean_pdf_glyphs(span.get("text", ""))
                 if not txt:
                     continue
                 max_size = max(max_size, float(span.get("size", 10.0)))
@@ -205,7 +233,9 @@ def extract_page_lines(page: pymupdf.Page, *, detect_blue: bool = False) -> list
                 cf = int(span.get("char_flags", 0))
                 sf = int(span.get("flags", 0))
                 is_bold = bool(cf & 32) or bool(sf & 16)
-                if detect_blue and color == 0x0000FF:
+                if detect_red and color == 0xFF0000:
+                    k = "red"
+                elif detect_blue and color in (0x0070C0, 0x0000FF):
                     k = "blue"
                 elif color == 0x7F7F7F:
                     k = "g"
@@ -221,7 +251,7 @@ def extract_page_lines(page: pymupdf.Page, *, detect_blue: bool = False) -> list
             plain = "".join(r["t"] for r in runs).strip()
             if is_noise_header_line(plain, y0, height):
                 continue
-            lines_out.append(
+            raw_lines.append(
                 {
                     "x0": x0,
                     "y0": y0,
@@ -233,7 +263,24 @@ def extract_page_lines(page: pymupdf.Page, *, detect_blue: bool = False) -> list
                     "text": plain,
                 }
             )
-    return lines_out
+
+    # Merge same-baseline adjacent fragments (e.g. "第五讲" + "以新发展理念引领高质量发展")
+    merged: list[dict] = []
+    for ln in raw_lines:
+        if (
+            merged
+            and abs(ln["y0"] - merged[-1]["y0"]) < 3.5
+            and -4.0 <= (ln["x0"] - merged[-1]["x1"]) <= 21.0
+        ):
+            prev = merged[-1]
+            prev["runs"] = join_run_lists(prev["runs"], ln["runs"])
+            prev["text"] = "".join(r["t"] for r in prev["runs"]).strip()
+            prev["x1"] = max(prev["x1"], ln["x1"])
+            prev["y1"] = max(prev["y1"], ln["y1"])
+            prev["size"] = max(prev["size"], ln["size"])
+        else:
+            merged.append(ln)
+    return merged
 
 
 def join_run_lists(prev_runs: list[dict], next_runs: list[dict]) -> list[dict]:
@@ -259,34 +306,55 @@ def join_run_lists(prev_runs: list[dict], next_runs: list[dict]) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# 1. 使用指南.pdf
+# 1. 70h速通习概.pdf
 # ---------------------------------------------------------------------------
 
-PRICING_LINE_RE = re.compile(r"(15¥|10¥|20¥|打包=一份)")
+GUIDE_NOISE_RE = re.compile(
+    r"(15¥|10¥|20¥|打包=一份|附赠分章节题库|非原创，市面几乎所有题|集市网站开源|当然也可以问我|momofish)",
+    re.IGNORECASE,
+)
+GUIDE_BLOCK_HEAD_RE = re.compile(
+    r"^(全面版|押题版|题库|补充说明|[一二三四五六]、.+)$"
+)
+
+
+def _clean_guide_line(text: str) -> str:
+    text = text.replace("以及momofish 刷题软件", "以及本系统内置刷题模式")
+    text = text.replace("以及MoMoFish 刷题软件", "以及本系统内置刷题模式")
+    text = re.sub(r"，当然也可以问我，看到一定会回复", "", text)
+    return text.strip()
 
 
 def parse_guide(doc: pymupdf.Document) -> dict:
     raw_lines: list[str] = []
     for page in doc:
         for ln in page.get_text().splitlines():
-            t = ln.strip()
-            if not t or PRICING_LINE_RE.search(t) or t == "使用指南":
+            t = _clean_guide_line(clean_pdf_glyphs(ln).strip())
+            if not t or SELLER_HEADER_RE.search(t) or GUIDE_NOISE_RE.search(t):
+                continue
+            if t in ("使用指南", "70h 以内速通习概"):
                 continue
             raw_lines.append(t)
 
     blocks: list[dict] = []
     current: dict | None = None
     for line in raw_lines:
-        if line in ("资料：", "题库："):
-            current = {"heading": line.rstrip("："), "lines": []}
+        if line.startswith(("全面版——", "押题版——", "题库——", "补充说明：")):
+            heading = line.split("——")[0].split("：")[0].strip()
+            rest = line[len(heading) :].lstrip("—： ")
+            current = {"heading": f"资料说明 · {heading}", "lines": []}
+            blocks.append(current)
+            if rest:
+                current["lines"].append(rest)
+            continue
+        if re.match(r"^[一二三四五六]、", line):
+            current = {"heading": line, "lines": []}
             blocks.append(current)
             continue
         if current is None:
-            current = {"heading": "说明", "lines": []}
+            current = {"heading": "复习建议", "lines": []}
             blocks.append(current)
-        if line.startswith(("—", "Ps.", "据说", "学有余力", "一天", "不懂", "希望")):
-            current["lines"].append(line)
-        elif "：" in line and not line.startswith("—"):
+        if re.match(r"^\d+[.、．]", line) or line.startswith(("据说", "学有余力", "同时建议", "遇到不懂", "希望大家")):
             current["lines"].append(line)
         elif current["lines"] and not current["lines"][-1].endswith(("。", "！", "？")):
             current["lines"][-1] += line
@@ -294,8 +362,8 @@ def parse_guide(doc: pymupdf.Document) -> dict:
             current["lines"].append(line)
 
     return {
-        "title": "使用指南",
-        "subtitle": "考前复习节奏与三份资料配合建议",
+        "title": "70h 速通习概 · 冲刺指南",
+        "subtitle": "考前 70 小时分阶段规划与押题查漏补缺建议",
         "blocks": blocks,
     }
 
@@ -567,112 +635,378 @@ def parse_comprehensive(doc: pymupdf.Document) -> list[dict]:
 
 
 # ---------------------------------------------------------------------------
-# 3. 押题版.pdf
+# 3. 旧教材-押题版.pdf
 # ---------------------------------------------------------------------------
 
-PRED_CHAPTER_RE = re.compile(r"^(绪论|第[一二三四五六七八九十]+章)$")
-PRED_ITEM_RE = re.compile(r"^(\d+)[、.．]\s*(.+)$")
+PRED_LECTURE_RE = re.compile(r"^(第[一二三四五六七八九十]+讲)\s*(.*)$")
+PRED_MAJOR_RE = re.compile(r"^([一二三四五六七八九十]+)[、.．]\s*(.+)$")
+PRED_SUB_TOPIC_RE = re.compile(r"^[（(]([一二三四五六七八九十]+)[)）]\s*(.+)$")
 PRED_SUB_START_RE = re.compile(
     r"^("
-    r"\d+[.、．]"
+    r"\d+[.、．)）]"
     r"|[①②③④⑤⑥⑦⑧⑨⑩]"
     r"|[（(]\d+[)）]"
-    r"|主要组成部分[：:]|理论来源[：:]|意义[：:]|基本内容[：:]"
+    r"|[a-zA-Z][)）.]"
+    r"|十[一二三四五六七八九]?个"
+    r"|四个|三个|两个|五个|六个"
+    r"|初次分配|再分配|三次分配"
+    r"|系统治理|综合治理|依法治理|源头治理"
+    r"|维护政治安全|维护国土安全|维护经济安全|维护社会安全|维护网络安全|维护外部安全"
+    r"|黑天鹅|灰犀牛"
+    r"|选人[：:]|议事[：:]|定策[：:]|用权[：:]"
+    r"|行动理念|行为主体|行动取向"
+    r"|中国特色社会主义文化|哲学方面|经济学方面|科学社会主义方面"
+    r"|推进社会主义现代化"
     r")"
 )
 
+LECTURE_CANONICAL: dict[str, tuple[int, str]] = {
+    "第一讲": (1, "马克思主义中国化的新飞跃"),
+    "第二讲": (2, "坚持和发展中国特色社会主义的总任务"),
+    "第三讲": (3, "坚持党的领导"),
+    "第四讲": (4, "坚持以人民为中心"),
+    "第五讲": (5, "以新发展理念引领高质量发展"),
+    "第七讲": (7, "发展全过程人民民主"),
+    "第八讲": (8, "全面依法治国"),
+    "第九讲": (9, "建设社会主义文化强国"),
+    "第十讲": (10, "加强以民生为重点的社会建设"),
+    "第十三讲": (13, "全面贯彻落实总体国家安全观"),
+    "第十七讲": (17, "全面从严治党"),
+}
 
-def _split_trailing_blue(runs: list[dict]) -> tuple[str, list[str]]:
-    title_parts: list[str] = []
+TRAILING_QNUM_RE = re.compile(
+    r"(?<!\d)"
+    r"(\d{1,3}(?:\s*[-—/、]\s*\d{1,3})*)"
+    r"\s*(?:[（(]?(?:全选|三选|四选|选三个|帽子题|对应|三个体现|五个特征|这句话全选|选这些|可能是一整个|当心二合一|三个标题|标题四个|所有制结构|收入分配制度|三次分配|两个维护)[)）]?)?\s*$"
+)
+UNIT_AFTER_NUM_RE = re.compile(r"^(?:\s*(?:年|月|日|世纪|大|%|％|亿|万|步|个|．|\.|、|[)）]))")
+COLORED_QNUM_RE = re.compile(r"(?<![\d(（.])(\d{1,3}(?:\s*[-—/、]\s*\d{1,3})*)(?!\d)")
+
+
+def _extract_tips_from_colored_text(text: str, kind: str) -> tuple[str, list[str]]:
+    """Strip raw question numbers from red/blue spans and convert to clean tips."""
+    label = "单选押题" if kind == "red" else "多选押题"
     tips: list[str] = []
-    for run in runs:
-        if run.get("k") == "blue":
-            tip = run["t"].strip()
-            if tip:
-                tips.append(tip)
+
+    def _add_nums(num_expr: str) -> None:
+        for m in re.finditer(r"\d{1,3}", num_expr):
+            val = int(m.group(0))
+            if 1 <= val <= 310:
+                tag = f"{label} #{val}"
+                if tag not in tips:
+                    tips.append(tag)
+
+    # First handle trailing question numbers with optional editorial hint ("242-245", "165 全选", "87 88 三个层面的对应")
+    cleaned = text
+    m = TRAILING_QNUM_RE.search(cleaned)
+    if m:
+        num_str = m.group(1)
+        prefix = cleaned[: m.start(1)]
+        if not re.search(r"(?:20|19)$", prefix) and not re.match(r"^\d{4}$", num_str.strip()):
+            _add_nums(num_str)
+            tail = cleaned[m.end(1) :].strip("（）() ")
+            cleaned = cleaned[: m.start(1)].rstrip(" （(")
+            if tail and not tail.isdigit():
+                cleaned = f"{cleaned}（{tail}）" if cleaned else f"（{tail}）"
+
+    # Then strip any mid-span question numbers (1..310) that are not 4-digit years or unit-bound numbers
+    out_parts: list[str] = []
+    pos = 0
+    for qm in COLORED_QNUM_RE.finditer(cleaned):
+        start, end = qm.span(1)
+        after = cleaned[end:]
+        before = cleaned[:start]
+        if UNIT_AFTER_NUM_RE.match(after):
+            continue
+        # Preserve "(1)" / "1." list numbering if a closing paren/dot follows a single digit
+        raw_expr = qm.group(1)
+        # Verify every component is in 1..310
+        nums = [int(x) for x in re.findall(r"\d+", raw_expr)]
+        if not nums or any(n < 1 or n > 310 for n in nums):
+            continue
+        # Skip if preceded by opening paren like "(99-111" only after handling the paren cleanly
+        out_parts.append(cleaned[pos:start].rstrip("（(") if before.endswith(("(", "（")) and (end == len(cleaned) or cleaned[end : end + 1] in ("", " ", ")", "）")) else cleaned[pos:start])
+        _add_nums(raw_expr)
+        pos = end
+    out_parts.append(cleaned[pos:])
+    cleaned = "".join(out_parts)
+    # Clean dangling empty parens or leftover spaces around punctuation
+    cleaned = re.sub(r"[（(]\s*[)）]", "", cleaned)
+    cleaned = re.sub(r"\s{2,}", " ", cleaned)
+    return cleaned, tips
+
+
+def _clean_runs_and_collect_tips(runs: list[dict]) -> tuple[list[dict], list[str]]:
+    coalesced = coalesce_runs(runs)
+    out: list[dict] = []
+    tips: list[str] = []
+    for run in coalesced:
+        k = run.get("k")
+        t = run["t"]
+        if k in ("red", "blue"):
+            cleaned_t, run_tips = _extract_tips_from_colored_text(t, k)
+            for tp in run_tips:
+                if tp not in tips:
+                    tips.append(tp)
+            if cleaned_t.strip():
+                out.append({"t": cleaned_t, "k": k})
         else:
-            title_parts.append(run["t"])
-    return "".join(title_parts).strip(), tips
+            # Strip trailing standalone editorial question numbers in black text after closing paren/quote
+            cleaned_t = re.sub(r"^\s*\d{1,3}\s*$", "", t)
+            if cleaned_t:
+                out.append({"t": cleaned_t, **({"k": k} if k else {})})
+    return coalesce_runs(out), tips
+
+
+def _reorder_page_columns(lines: list[dict]) -> list[dict]:
+    """Reorder interleaved two-column or multi-column table lines on a page."""
+    if not lines:
+        return lines
+    out: list[dict] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        # Detect interleaved 2-column bands (e.g., x0 < 150 alternating with x0 >= 250 on close y)
+        if lines[i]["x0"] < 200 and i + 1 < n and lines[i + 1]["x0"] >= 260 and abs(lines[i + 1]["y0"] - lines[i]["y0"]) < 12:
+            left_col: list[dict] = []
+            right_col: list[dict] = []
+            j = i
+            last_y = lines[i]["y0"]
+            while j < n and (lines[j]["y0"] - last_y) <= 22.0:
+                ln = lines[j]
+                if ln["x0"] >= 260:
+                    right_col.append(ln)
+                else:
+                    left_col.append(ln)
+                last_y = max(last_y, ln["y0"])
+                j += 1
+            out.extend(left_col)
+            out.extend(right_col)
+            i = j
+            continue
+        out.append(lines[i])
+        i += 1
+    return out
 
 
 def parse_predicted(doc: pymupdf.Document) -> list[dict]:
     chapters: list[dict] = []
     cur_ch: dict | None = None
+    cur_major_title = ""
     cur_item: dict | None = None
     prev_line: dict | None = None
-    awaiting_subtitle = False
+
+    def _new_item(title: str, tips: list[str] | None = None, *, is_sub: bool = False) -> dict:
+        assert cur_ch is not None
+        num = len(cur_ch["items"]) + 1
+        item = {
+            "id": f"{cur_ch['id']}-item-{num}",
+            "number": num,
+            "title": title,
+            "tips": list(tips or []),
+            "paragraphs": [],
+            "_is_sub": is_sub,
+            "_has_colored_title": False,
+            "_title_runs": [],
+            "_major_title": cur_major_title,
+        }
+        cur_ch["items"].append(item)
+        return item
 
     for page in doc:
-        lines = extract_page_lines(page, detect_blue=True)
+        lines = _reorder_page_columns(extract_page_lines(page, detect_blue=True, detect_red=True))
         for line in lines:
-            txt = line["text"]
-            if txt == "马克思主义基本原理概论重要考点及答案":
+            raw_runs = coalesce_runs(line["runs"])
+            txt = "".join(r["t"] for r in raw_runs).strip()
+            if not txt:
                 continue
 
-            if PRED_CHAPTER_RE.match(txt):
-                ch_id = f"pred-ch-{len(chapters) + 1}"
-                cur_ch = {"id": ch_id, "title": txt, "items": []}
+            lec_m = PRED_LECTURE_RE.match(txt)
+            if lec_m:
+                lec_key = lec_m.group(1)
+                lec_num, default_sub = LECTURE_CANONICAL.get(lec_key, (len(chapters) + 1, ""))
+                clean_runs, lec_tips = _clean_runs_and_collect_tips(raw_runs)
+                full_lec_txt = "".join(r["t"] for r in clean_runs).strip()
+                sub_m = PRED_LECTURE_RE.match(full_lec_txt)
+                sub = sub_m.group(2).strip() if sub_m and sub_m.group(2).strip() else default_sub
+                cur_ch = {
+                    "id": f"pred-ch-{lec_num}",
+                    "title": lec_key,
+                    "subtitle": sub,
+                    "_order": lec_num,
+                    "_pending_tips": lec_tips,
+                    "items": [],
+                }
                 chapters.append(cur_ch)
+                cur_major_title = ""
                 cur_item = None
                 prev_line = None
-                awaiting_subtitle = txt != "绪论"
                 continue
-
-            if awaiting_subtitle and cur_ch is not None:
-                if not PRED_ITEM_RE.match(txt):
-                    cur_ch["subtitle"] = txt
-                    awaiting_subtitle = False
-                    prev_line = None
-                    continue
-                awaiting_subtitle = False
 
             if cur_ch is None:
                 continue
 
-            first_run_bold = bool(line["runs"] and line["runs"][0].get("k") == "b")
-            item_m = PRED_ITEM_RE.match(txt)
-            is_dunhao_item = bool(re.match(r"^\d+、", txt))
-            if item_m and (is_dunhao_item or first_run_bold):
-                num = int(item_m.group(1))
-                title_raw, inline_tips = _split_trailing_blue(line["runs"])
-                title_m = PRED_ITEM_RE.match(title_raw)
-                clean_title = title_m.group(2).strip() if title_m else title_raw
-                item_id = f"{cur_ch['id']}-item-{num}"
-                cur_item = {
-                    "id": item_id,
-                    "number": num,
-                    "title": clean_title,
-                    "tips": inline_tips,
-                    "paragraphs": [],
-                }
-                cur_ch["items"].append(cur_item)
+            clean_heading_runs, heading_tips = _clean_runs_and_collect_tips(raw_runs)
+            clean_heading_txt = "".join(r["t"] for r in clean_heading_runs).strip()
+
+            # Major subtopic: "一、...", "二、..."
+            maj_m = PRED_MAJOR_RE.match(clean_heading_txt)
+            is_inner_short = (
+                cur_ch["id"] == "pred-ch-3"
+                and maj_m
+                and len(clean_heading_txt) <= 14
+                and clean_heading_txt.startswith(("一、", "二、"))
+            )
+            if maj_m and not is_inner_short:
+                cur_major_title = clean_heading_txt
+                cur_item = _new_item(cur_major_title, heading_tips, is_sub=False)
+                if any(r.get("k") in ("red", "blue") for r in clean_heading_runs):
+                    cur_item["_has_colored_title"] = True
+                    cur_item["_title_runs"] = clean_heading_runs
                 prev_line = None
                 continue
 
+            # Subtopic: "（一）...", "(一)..."
+            sub_m = PRED_SUB_TOPIC_RE.match(clean_heading_txt)
+            is_era_question_bullet = (
+                cur_ch["id"] == "pred-ch-1"
+                and cur_item is not None
+                and cur_item["title"].startswith("二、")
+                and bool(cur_item["paragraphs"])
+                and "三个重大时代课题" in "".join(r["t"] for r in cur_item["paragraphs"][0])
+                and all(r.get("k") == "blue" for r in clean_heading_runs)
+            )
+            if sub_m and not is_era_question_bullet:
+                if (
+                    cur_item is not None
+                    and not cur_item["paragraphs"]
+                    and cur_item["title"] == cur_major_title
+                    and not cur_item["_has_colored_title"]
+                ):
+                    cur_item["title"] = (
+                        f"{cur_major_title} · {clean_heading_txt}" if cur_major_title else clean_heading_txt
+                    )
+                    for tp in heading_tips:
+                        if tp not in cur_item["tips"]:
+                            cur_item["tips"].append(tp)
+                    if any(r.get("k") in ("red", "blue") for r in clean_heading_runs):
+                        cur_item["_has_colored_title"] = True
+                        cur_item["_title_runs"] = clean_heading_runs
+                    prev_line = None
+                    continue
+                full_title = (
+                    f"{cur_major_title} · {clean_heading_txt}" if cur_major_title else clean_heading_txt
+                )
+                cur_item = _new_item(full_title, heading_tips, is_sub=True)
+                if any(r.get("k") in ("red", "blue") for r in clean_heading_runs):
+                    cur_item["_has_colored_title"] = True
+                cur_item["_title_runs"] = clean_heading_runs
+                prev_line = None
+                continue
+
+            # Lecture intro lines before first "一、"
             if cur_item is None:
+                intro_tips = [*cur_ch.pop("_pending_tips", [])]
+                cur_item = _new_item(f"{cur_ch['subtitle']} · 核心总览", intro_tips, is_sub=False)
+                cur_item["paragraphs"].append(raw_runs)
+                prev_line = line
                 continue
 
-            if all(r.get("k") == "blue" for r in line["runs"]):
-                tip_txt = txt.strip()
-                if tip_txt:
-                    cur_item["tips"].append(tip_txt)
-                prev_line = None
-                continue
-
+            # Determine paragraph continuation using raw_runs BEFORE stripping numbers (preserves "到21 世纪")
+            same_col_wrap = (
+                prev_line is not None
+                and abs(line["x0"] - prev_line["x0"]) <= 18.0
+                and 0 < (line["y0"] - prev_line["y0"]) <= 18.0
+                and (
+                    prev_line["x1"] >= prev_line["page_width"] * 0.80
+                    or (prev_line["x0"] >= 180 and prev_line["x1"] - prev_line["x0"] >= 85)
+                )
+            )
             should_new = (
                 not cur_item["paragraphs"]
                 or prev_line is None
                 or bool(PRED_SUB_START_RE.match(txt))
+                or txt.startswith(("——", "—"))
+                or (abs(line["x0"] - prev_line["x0"]) > 40.0)
+                or (line["y0"] < prev_line["y0"] - 2.0)
                 or (line["y0"] - prev_line["y1"] > 6.5)
-                or (prev_line["x1"] < prev_line["page_width"] * 0.80)
+                or not same_col_wrap
             )
             if should_new:
-                cur_item["paragraphs"].append(line["runs"])
+                cur_item["paragraphs"].append(raw_runs)
             else:
-                cur_item["paragraphs"][-1] = join_run_lists(cur_item["paragraphs"][-1], line["runs"])
+                cur_item["paragraphs"][-1] = join_run_lists(cur_item["paragraphs"][-1], raw_runs)
             prev_line = line
 
-    return chapters
+    # Post-process paragraphs (extract tips AFTER line-wrap joining), fold bare sub-headings cleanly
+    cleaned_chapters: list[dict] = []
+    for ch in sorted(chapters, key=lambda c: c.pop("_order", 999)):
+        ch.pop("_pending_tips", None)
+        # First clean tips from all joined paragraphs in every item
+        for it in ch["items"]:
+            cleaned_paras: list[list[dict]] = []
+            for p in it["paragraphs"]:
+                cp, p_tips = _clean_runs_and_collect_tips(p)
+                for tp in p_tips:
+                    if tp not in it["tips"]:
+                        it["tips"].append(tp)
+                if cp and "".join(r["t"] for r in cp).strip():
+                    cleaned_paras.append(cp)
+            it["paragraphs"] = cleaned_paras
+
+        # Fold bare-title sub-items (0 body paragraphs) & zero-point subtitle-only "一、" stubs cleanly
+        merged_items: list[dict] = []
+        raw_items = ch["items"]
+        i = 0
+        while i < len(raw_items):
+            it = raw_items[i]
+            has_body = len(it["paragraphs"]) > 0
+            has_colored_body = any(r.get("k") in ("red", "blue") for p in it["paragraphs"] for r in p)
+            is_subtitle_stub = (
+                not has_colored_body
+                and not it["_has_colored_title"]
+                and not it["tips"]
+                and len(it["paragraphs"]) <= 1
+                and not it["_is_sub"]
+                and i + 1 < len(raw_items)
+                and raw_items[i + 1]["title"].startswith(it["title"] + " · ")
+            )
+            if is_subtitle_stub:
+                if it["paragraphs"]:
+                    raw_items[i + 1]["paragraphs"] = [*it["paragraphs"], *raw_items[i + 1]["paragraphs"]]
+                i += 1
+                continue
+
+            if not has_body:
+                if it["_is_sub"] and merged_items and merged_items[-1]["_major_title"] == it["_major_title"]:
+                    # Fold bare sub-heading like "(二) 加强..." back into its parent item with its styled runs + tips
+                    runs_to_add = it["_title_runs"] if it["_title_runs"] else [{"t": it["title"].split(" · ", 1)[-1], "k": "b"}]
+                    merged_items[-1]["paragraphs"].append(runs_to_add)
+                    for tp in it["tips"]:
+                        if tp not in merged_items[-1]["tips"]:
+                            merged_items[-1]["tips"].append(tp)
+                    i += 1
+                    continue
+                elif it["_has_colored_title"] and it["_title_runs"]:
+                    it["paragraphs"] = [it["_title_runs"]]
+            elif it["_has_colored_title"] and it["_title_runs"] and not it["_is_sub"]:
+                # Ensure colored part of a "一、..." heading (e.g. "一、为什么...: 根本力量") is rendered in paragraphs
+                it["paragraphs"] = [it["_title_runs"], *it["paragraphs"]]
+
+            merged_items.append(it)
+            i += 1
+
+        for idx, it in enumerate(merged_items, 1):
+            it["number"] = idx
+            it["id"] = f"{ch['id']}-item-{idx}"
+            it.pop("_is_sub", None)
+            it.pop("_has_colored_title", None)
+            it.pop("_title_runs", None)
+            it.pop("_major_title", None)
+        ch["items"] = merged_items
+        cleaned_chapters.append(ch)
+
+    return cleaned_chapters
 
 
 # ---------------------------------------------------------------------------
@@ -871,16 +1205,16 @@ def main() -> int:
         raise SystemExit(f"Archive not found: {zip_path}")
 
     docs = load_pdfs_from_zip(zip_path)
-    required = ("使用指南.pdf", "全面版.pdf", "押题版.pdf", "速成版.pdf")
+    required = ("70h速通习概.pdf", "旧教材-押题版.pdf")
     for req in required:
         if req not in docs:
             raise SystemExit(f"Missing required PDF inside archive: {req}")
 
     try:
-        guide = parse_guide(docs["使用指南.pdf"])
-        comprehensive = parse_comprehensive(docs["全面版.pdf"])
-        predicted = parse_predicted(docs["押题版.pdf"])
-        sprint = parse_sprint(docs["速成版.pdf"])
+        guide = parse_guide(docs["70h速通习概.pdf"])
+        comprehensive: list[dict] = []
+        predicted = parse_predicted(docs["旧教材-押题版.pdf"])
+        sprint: list[dict] = []
     finally:
         for doc in docs.values():
             doc.close()
@@ -902,12 +1236,15 @@ def main() -> int:
             required_source_ids=pred_ids,
             label="predictedQuestions",
         )
-        sprint_qids = validate_vault_questions(
-            sprint_questions,
-            expected_bank_id="vault_sprint",
-            required_source_ids=sprint_ids,
-            label="sprintQuestions",
-        )
+        if sprint_ids or sprint_questions:
+            sprint_qids = validate_vault_questions(
+                sprint_questions,
+                expected_bank_id="vault_sprint",
+                required_source_ids=sprint_ids,
+                label="sprintQuestions",
+            )
+        else:
+            sprint_qids = []
         overlap = set(pred_qids) & set(sprint_qids)
         if overlap:
             raise SystemExit(f"Question IDs collide between predicted and sprint: {sorted(overlap)[:5]}")
@@ -931,6 +1268,11 @@ def main() -> int:
         "predictedQuestions": predicted_questions,
         "sprintQuestions": sprint_questions,
     }
+
+    payload_check_str = json.dumps(payload, ensure_ascii=False).lower()
+    for bad in WATERMARK_FORBIDDEN_SUBSTRINGS:
+        if bad.lower() in payload_check_str:
+            raise SystemExit(f"Watermark check failed: found forbidden substring {bad!r} in payload")
 
     envelope = encrypt_vault_payload(payload, passcode, iterations=args.iter)
     out_path = Path(args.out)

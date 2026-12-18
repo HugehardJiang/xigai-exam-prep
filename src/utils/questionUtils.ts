@@ -15,10 +15,18 @@ function shortBankName(bankName: string): string {
   return bankName.split('·')[0] || bankName;
 }
 
+const SOURCE_BANK_PRIORITY: Record<string, number> = {
+  gaoxiao_905: 0,
+  sizheng: 1,
+  fzu_meow: 2,
+  open_exam: 3,
+  jingxuan: Number.MAX_SAFE_INTEGER,
+};
+
 /**
  * Deduplicate questions across banks by normalized stem + type,
- * prioritizing bank order when provided while recording merged source names
- * and preserving canonical chapter/section order.
+ * prioritizing source banks ahead of curated 'jingxuan' while recording
+ * merged source names and preserving canonical chapter/section order.
  */
 export function dedupeStudyQuestions(
   questions: readonly Question[],
@@ -28,7 +36,8 @@ export function dedupeStudyQuestions(
   const getPriority = (bankId: string): number => {
     // Keep original source banks ahead of curated sprint bank ('jingxuan')
     if (bankId === 'jingxuan') return Number.MAX_SAFE_INTEGER;
-    return priority[bankId] ?? Number.MAX_SAFE_INTEGER - 1;
+    if (bankId in SOURCE_BANK_PRIORITY) return SOURCE_BANK_PRIORITY[bankId];
+    return priority[bankId] !== undefined ? priority[bankId] + 100 : Number.MAX_SAFE_INTEGER - 1;
   };
   const byOrder = [...questions].sort((a, b) => getPriority(a.bankId) - getPriority(b.bankId));
 

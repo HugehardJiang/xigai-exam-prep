@@ -1,4 +1,4 @@
-export type VaultRunKind = 'b' | 'g' | 'blue' | 'c' | 'bc';
+export type VaultRunKind = 'b' | 'g' | 'blue' | 'red' | 'c' | 'bc';
 
 export interface VaultRun {
   t: string;

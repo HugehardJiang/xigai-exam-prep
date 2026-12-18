@@ -88,6 +88,18 @@ describe('dedupeStudyQuestions', () => {
     const jxDeduped = dedupeStudyQuestions([dupJx, dupSrc], jxFirstBanks);
     expect(jxDeduped).toHaveLength(1);
     expect(jxDeduped[0].id).toBe('dup-src');
+
+    // Prefer gaoxiao_905 ahead of other banks and jingxuan
+    const gxQuestion: Question = {
+      ...sample,
+      id: 'dup-gx',
+      bankId: 'gaoxiao_905',
+      bankName: '名校公开·教材精析905题',
+    };
+    const gxDeduped = dedupeStudyQuestions([dupJx, dupSrc, gxQuestion]);
+    expect(gxDeduped).toHaveLength(1);
+    expect(gxDeduped[0].id).toBe('dup-gx');
+    expect(gxDeduped[0].mergedBankNames).toEqual(['名校公开', '思政云', '集大成']);
     expect(jxDeduped[0].mergedBankNames).toEqual(['思政云', '集大成']);
   });
 });

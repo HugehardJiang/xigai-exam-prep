@@ -18,10 +18,18 @@ from collections import Counter, defaultdict
 from datetime import datetime, timezone
 from pathlib import Path
 
+import pymupdf
+
 ROOT = Path(__file__).resolve().parent.parent
 RAW_DIR = ROOT / "raw_sources"
+QIMO_DIR = RAW_DIR / "qimo_ziliao" / "期末资料"
 SRC_DATA = ROOT / "src" / "data"
 PUBLIC_DATA = ROOT / "public" / "data"
+
+WATERMARK_RE = re.compile(
+    r"(?:思政有困难|戴旭昊|mengyangxiaoyue|2297868122|3819202725|为我投票|代写|夹带太多私货|MoMoFish|momofish|20¥)",
+    re.IGNORECASE,
+)
 
 # Canonical 2023-edition 《习近平新时代中国特色社会主义思想概论》 TOC (19 chapters, 58 sections)
 CHAPTERS_TOC: list[dict] = [
@@ -296,6 +304,12 @@ BANK_SPECS = [
         "description": "思政云与学习通高校《习概》全章题库，覆盖导论至结语全19章（含单选、多选、判断与教材引文解析）",
     },
     {
+        "id": "gaoxiao_905",
+        "name": "名校公开·教材精析905题",
+        "sourceFile": "期末资料/外校公开习概题库905题.pdf",
+        "description": "外校公开《习概》905题完整版（覆盖导论至第十七章，每题均附2023版教材页码定位与精准解析）",
+    },
+    {
         "id": "fzu_meow",
         "name": "福大·校内精选库",
         "sourceFile": "ShaddockNH3/Meow-Politics-Helper",
@@ -304,14 +318,14 @@ BANK_SPECS = [
     {
         "id": "open_exam",
         "name": "高校联考·强化库",
-        "sourceFile": "fircm/XGTest + csz-2301/shuati_script_xigai + ellelkktrraaa/xithought-12day",
-        "description": "多高校开源《习概》章节题库与2024/2025期末真题汇编（含逐项错因辨析与全18章覆盖）",
+        "sourceFile": "XGTest + shuati_script_xigai + xithought-12day + 分章节题库.pdf + 模拟题.pdf",
+        "description": "多高校开源《习概》章节题库、分章节题库、模拟卷与2024/2025期末真题汇编（含逐项错因辨析与判断题）",
     },
     {
         "id": "jingxuan",
         "name": "集大成·极速精选库",
-        "sourceFile": "curated: sizheng + fzu_meow + open_exam + knowledge_notes",
-        "description": "基于三大开源题库交叉印证筛选与核心考点聚合的考前速刷精选库（全19章58节234知识点100%覆盖）",
+        "sourceFile": "curated: sizheng + gaoxiao_905 + fzu_meow + open_exam + knowledge_notes(全面版)",
+        "description": "对齐《新教材-全面版》全部知识点，基于四大公开题库交叉印证筛选与高频重难点补齐的极速冲刺库",
     },
 ]
 
@@ -348,8 +362,10 @@ def clean_text(text: str) -> str:
     if not text:
         return ""
     s = text.replace("\r\n", "\n").replace("\r", "\n").strip()
+    s = WATERMARK_RE.sub("", s)
+    s = s.replace("培养入才", "培养人才")
     s = re.sub(r"[ \t]+", " ", s)
-    return s
+    return s.strip()
 
 
 def cjk_bigrams(text: str) -> Counter:
@@ -426,6 +442,19 @@ def build_section_corpus() -> tuple[dict[str, Counter], dict[str, str]]:
                     cur_sid = cand
             if cur_sid:
                 sec_texts[cur_sid].append(s)
+
+    # 4. Include bundled knowledge_notes.json (新教材-全面版) for exact section alignment
+    notes_path = SRC_DATA / "knowledge_notes.json"
+    if notes_path.exists():
+        ndata = json.loads(notes_path.read_text(encoding="utf-8"))
+        for sid, sec in (ndata.get("sections") or {}).items():
+            if sid not in SECTION_META_MAP:
+                continue
+            if sec.get("overview"):
+                sec_texts[sid].append(sec["overview"])
+            for pt in sec.get("points") or []:
+                sec_texts[sid].append(pt.get("heading", ""))
+                sec_texts[sid].append(strip_cloze(pt.get("content", "")))
 
     # Convert to TF-IDF weighted counters
     sec_grams: dict[str, Counter] = {}
@@ -805,7 +834,330 @@ def load_bank_open_exam() -> tuple[list[dict], dict[str, int]]:
             }
         )
 
+    # 4. 期末资料/分章节题库.pdf (single + multiple + judge across ch0..ch17)
+    fz_recs, fz_cnt = load_pdf_fenzhangjie()
+    records.extend(fz_recs)
+    raw_counts["分章节题库.pdf"] = fz_cnt
+
+    # 5. 期末资料/模拟题.pdf (single + multiple mock exam items)
+    mn_recs, mn_cnt = load_pdf_moniti()
+    records.extend(mn_recs)
+    raw_counts["模拟题.pdf"] = mn_cnt
+
     return records, raw_counts
+
+
+def split_pdf_options_from_lines(lines: list[str]) -> tuple[str, list[dict[str, str]]]:
+    """Split stem and A-F options from PDF lines, handling line-start and inline options."""
+    stem_lines: list[str] = []
+    opts: list[tuple[str, list[str]]] = []
+    for raw in lines:
+        s = raw.strip()
+        if not s:
+            continue
+        m = re.match(r"^([A-F])(?:\s*[．.、]\s*|\s+)(.+)$", s)
+        if m:
+            opts.append((m.group(1), [m.group(2).strip()]))
+        elif opts:
+            opts[-1][1].append(s)
+        else:
+            stem_lines.append(s)
+
+    if not opts and stem_lines:
+        flat = "".join(stem_lines)
+        parts = re.split(r"(?<![A-Za-z0-9])([A-F])\s*[．.、]", flat)
+        if len(parts) >= 5:
+            out_opts = [
+                {"key": parts[i], "text": clean_text(parts[i + 1].strip().rstrip("，,"))}
+                for i in range(1, len(parts), 2)
+                if clean_text(parts[i + 1])
+            ]
+            return clean_text(parts[0]), out_opts
+
+    flat_opts: list[dict[str, str]] = []
+    for k, chunks in opts:
+        body = "".join(chunks)
+        sub = re.split(r"(?<![A-Za-z0-9])([B-F])\s*[．.](?!\d\s*%)", body)
+        if len(sub) >= 3 and sub[1] in "BCDEF":
+            first_txt = clean_text(sub[0].strip().rstrip("，,"))
+            if first_txt:
+                flat_opts.append({"key": k, "text": first_txt})
+            for i in range(1, len(sub), 2):
+                txt = clean_text(sub[i + 1].strip().rstrip("，,"))
+                if txt:
+                    flat_opts.append({"key": sub[i], "text": txt})
+        else:
+            txt = clean_text(body.strip().rstrip("，,"))
+            if txt:
+                flat_opts.append({"key": k, "text": txt})
+    return clean_text("".join(stem_lines)), flat_opts
+
+
+def load_bank_gaoxiao_905() -> tuple[list[dict], int]:
+    """Parse 期末资料/外校公开习概题库905题.pdf (p1-45 questions, p46-72 answers + 2023 textbook explanations)."""
+    pdf_path = QIMO_DIR / "外校公开习概题库905题.pdf"
+    doc = pymupdf.open(pdf_path)
+
+    q_lines: list[str] = []
+    for i in range(45):
+        ls = doc[i].get_text().splitlines()
+        if ls and ls[0].strip().isdigit():
+            ls = ls[1:]
+        q_lines.extend(ls)
+
+    a_lines: list[str] = []
+    for i in range(45, len(doc)):
+        ls = doc[i].get_text().splitlines()
+        if ls and ls[0].strip().isdigit():
+            ls = ls[1:]
+        a_lines.extend(ls)
+
+    items_q: dict[int, tuple[str | None, str | None, list[str]]] = {}
+    cur_ch: str | None = None
+    cur_type: str | None = None
+    cur_num: int | None = None
+    buf: list[str] = []
+
+    for line in q_lines:
+        s = line.strip()
+        if not s:
+            continue
+        if re.match(r"^(导论|第[一二三四五六七八九十]+章)$", s):
+            if cur_num is not None:
+                items_q[cur_num] = (cur_ch, cur_type, buf)
+            cur_ch = s
+            cur_num = None
+            buf = []
+            continue
+        if s.startswith("一、单项选择"):
+            if cur_num is not None:
+                items_q[cur_num] = (cur_ch, cur_type, buf)
+            cur_type = "single"
+            cur_num = None
+            buf = []
+            continue
+        if s.startswith("二、多项选择"):
+            if cur_num is not None:
+                items_q[cur_num] = (cur_ch, cur_type, buf)
+            cur_type = "multiple"
+            cur_num = None
+            buf = []
+            continue
+        m = re.match(r"^(\d{1,3})[．.](.*)$", s)
+        expected = (max(items_q.keys(), default=0) + 1) if cur_num is None else (cur_num + 1)
+        if m and int(m.group(1)) == expected:
+            if cur_num is not None:
+                items_q[cur_num] = (cur_ch, cur_type, buf)
+            cur_num = int(m.group(1))
+            buf = [m.group(2).strip()]
+        elif cur_num is not None:
+            buf.append(s)
+    if cur_num is not None:
+        items_q[cur_num] = (cur_ch, cur_type, buf)
+
+    items_a: dict[int, tuple[str, str]] = {}
+    cur_num = None
+    cur_ans = ""
+    ebuf: list[str] = []
+    for line in a_lines:
+        s = line.strip()
+        if (
+            not s
+            or s.startswith(("参考答案与解析", "题号与卷面一致"))
+            or re.match(r"^(?:导论|第[一二三四五六七八九十]+章).*?（\d+\s*题）$", s)
+        ):
+            continue
+        m = re.match(r"^(\d{1,3})[．.]\s*([A-F]+)$", s)
+        expected = (max(items_a.keys(), default=0) + 1) if cur_num is None else (cur_num + 1)
+        if m and int(m.group(1)) == expected:
+            if cur_num is not None:
+                expl_clean = re.sub(r"(?:导论|第[一二三四五六七八九十]+章)[^。\n]{0,40}（\d+\s*题）", "", "".join(ebuf))
+                items_a[cur_num] = (cur_ans, clean_text(expl_clean))
+            cur_num = int(m.group(1))
+            cur_ans = m.group(2).upper()
+            ebuf = []
+        elif cur_num is not None:
+            ebuf.append(s)
+    if cur_num is not None:
+        expl_clean = re.sub(r"(?:导论|第[一二三四五六七八九十]+章)[^。\n]{0,40}（\d+\s*题）", "", "".join(ebuf))
+        items_a[cur_num] = (cur_ans, clean_text(expl_clean))
+
+    records: list[dict] = []
+    for n in sorted(items_q.keys()):
+        ch_cn, qtype, blines = items_q[n]
+        if qtype not in ("single", "multiple") or n not in items_a:
+            continue
+        stem, opts = split_pdf_options_from_lines(blines)
+        ans_str, expl = items_a[n]
+        opt_keys = {o["key"] for o in opts}
+        ans = sorted({c for c in ans_str if c in opt_keys})
+        if not stem or len(opts) < 2:
+            continue
+        if (qtype == "single" and len(ans) != 1) or (qtype == "multiple" and len(ans) < 2):
+            continue
+        records.append(
+            {
+                "type": qtype,
+                "stem": stem,
+                "options": opts,
+                "answer": ans,
+                "answerStr": "".join(ans),
+                "chapterId": CH_NAME_TO_ID.get(ch_cn or ""),
+                "explanation": expl,
+                "priority": 3,
+            }
+        )
+    return records, len(items_q)
+
+
+def load_pdf_fenzhangjie() -> tuple[list[dict], int]:
+    """Parse 期末资料/分章节题库.pdf (single, multiple, judge; skip fill-in-the-blank)."""
+    pdf_path = QIMO_DIR / "分章节题库.pdf"
+    doc = pymupdf.open(pdf_path)
+
+    cur_ch: str | None = None
+    cur_type: str | None = None
+    blocks: list[tuple[str, str, list[str]]] = []
+    cur_lines: list[str] = []
+
+    def flush() -> None:
+        nonlocal cur_lines
+        if cur_lines and cur_ch and cur_type in ("single", "multiple", "judge"):
+            blocks.append((cur_ch, cur_type, cur_lines))
+        cur_lines = []
+
+    for pg in doc:
+        lines = pg.get_text().splitlines()
+        if lines and lines[0].strip().isdigit() and int(lines[0].strip()) <= 20:
+            lines = lines[1:]
+        for line in lines:
+            s = line.strip()
+            if not s or s == "练习题" or re.fullmatch(r"202\d\.\d+\.\d+", s):
+                continue
+            m_ch = re.match(r"^(导论|第[一二三四五六七八九十]+章)", s)
+            if m_ch and len(s) < 30:
+                flush()
+                cur_ch = m_ch.group(1)
+                cur_type = None
+                continue
+            if re.match(r"^[一二三四]、\s*(?:单项选择|单选)", s):
+                flush()
+                cur_type = "single"
+                continue
+            if re.match(r"^[一二三四]、\s*(?:多项选择|多选)", s):
+                flush()
+                cur_type = "multiple"
+                continue
+            if re.match(r"^[一二三四]、\s*填空", s):
+                flush()
+                cur_type = "fill"
+                continue
+            if re.match(r"^[一二三四]、\s*判断", s):
+                flush()
+                cur_type = "judge"
+                continue
+            if cur_type in ("single", "multiple", "judge"):
+                cur_lines.append(s)
+                if re.match(r"^(?:参考)?答案\s*[：:]", s):
+                    flush()
+    flush()
+
+    records: list[dict] = []
+    for ch_cn, qtype, bl in blocks:
+        m_ans = re.match(r"^(?:参考)?答案\s*[：:]\s*(.+)$", bl[-1])
+        if not m_ans:
+            continue
+        ans_raw = m_ans.group(1).strip()
+        body_lines = list(bl[:-1])
+        if not body_lines:
+            continue
+        body_lines[0] = re.sub(r"^\.?(\d{1,3})[．.、]\s*", "", body_lines[0])
+        cid = CH_NAME_TO_ID.get(ch_cn)
+
+        if qtype == "judge":
+            stem = clean_text("".join(body_lines))
+            is_t = any(k in ans_raw for k in ("对", "正确", "T", "√"))
+            is_f = any(k in ans_raw for k in ("错", "错误", "F", "×"))
+            if not stem or is_t == is_f:
+                continue
+            records.append(make_judge_record(stem, is_t, cid, "", priority=2))
+        else:
+            stem, opts = split_pdf_options_from_lines(body_lines)
+            opt_keys = {o["key"] for o in opts}
+            ans = sorted({c for c in ans_raw.upper() if c in opt_keys})
+            if not stem or len(opts) < 2:
+                continue
+            if (qtype == "single" and len(ans) != 1) or (qtype == "multiple" and len(ans) < 2):
+                continue
+            records.append(
+                {
+                    "type": qtype,
+                    "stem": stem,
+                    "options": opts,
+                    "answer": ans,
+                    "answerStr": "".join(ans),
+                    "chapterId": cid,
+                    "explanation": "",
+                    "priority": 2,
+                }
+            )
+    return records, len(blocks)
+
+
+def load_pdf_moniti() -> tuple[list[dict], int]:
+    """Parse 期末资料/模拟题.pdf (single + multiple)."""
+    pdf_path = QIMO_DIR / "模拟题.pdf"
+    doc = pymupdf.open(pdf_path)
+
+    cur_type: str | None = None
+    blocks: list[tuple[str, list[str]]] = []
+    cur_lines: list[str] = []
+    for pg in doc:
+        for line in pg.get_text().splitlines():
+            s = line.strip()
+            if not s:
+                continue
+            if s.startswith("一、单项选择"):
+                cur_type = "single"
+                cur_lines = []
+                continue
+            if s.startswith("二、多项选择"):
+                cur_type = "multiple"
+                cur_lines = []
+                continue
+            if cur_type:
+                cur_lines.append(s)
+                if s.startswith("参考答案："):
+                    blocks.append((cur_type, cur_lines))
+                    cur_lines = []
+
+    records: list[dict] = []
+    for qtype, bl in blocks:
+        ans_raw = bl[-1].split("：", 1)[1].strip().upper()
+        body_lines = list(bl[:-1])
+        if not body_lines:
+            continue
+        body_lines[0] = re.sub(r"^\d{1,3}[、.．]\s*", "", body_lines[0])
+        stem, opts = split_pdf_options_from_lines(body_lines)
+        opt_keys = {o["key"] for o in opts}
+        ans = sorted({c for c in ans_raw if c in opt_keys})
+        if not stem or len(opts) < 2:
+            continue
+        if (qtype == "single" and len(ans) != 1) or (qtype == "multiple" and len(ans) < 2):
+            continue
+        records.append(
+            {
+                "type": qtype,
+                "stem": stem,
+                "options": opts,
+                "answer": ans,
+                "answerStr": "".join(ans),
+                "chapterId": None,
+                "explanation": "",
+                "priority": 1,
+            }
+        )
+    return records, len(blocks)
 
 
 def dedup_bank_records(records: list[dict]) -> list[dict]:
@@ -860,9 +1212,19 @@ def link_notes_and_ground_explanations(questions: list[dict], notes_path: Path) 
         df: Counter = Counter()
         for pt in pts:
             pt_raw = pt.get("content", "")
-            pt_plain = strip_cloze(pt_raw)
-            clozes = re.findall(r"\{\{([^{}]+)\}\}", pt_raw)
-            pt_text = f"{pt.get('heading', '')} {pt_plain} {' '.join(pt.get('tags') or [])}"
+            pt_plain = norm_digit_spaces(strip_cloze(pt_raw))
+            clozes = [
+                norm_digit_spaces(c.strip())
+                for c in re.findall(r"\{\{([^{}]+)\}\}", pt_raw)
+                if len(c.strip()) >= 2
+            ]
+            # Extract concise key tokens from heading too (e.g. '思想建设是党的基础性建设')
+            hd = norm_digit_spaces(pt.get("heading", ""))
+            for h_part in re.split(r"[与、，：（）()“”]", hd):
+                h_part = h_part.strip()
+                if 3 <= len(h_part) <= 12 and h_part not in clozes:
+                    clozes.append(h_part)
+            pt_text = f"{hd} {pt_plain} {' '.join(pt.get('tags') or [])}"
             grams = set(cjk_bigrams(pt_text).keys())
             pt_grams_list.append((pt, grams, clozes))
             for g in grams:
@@ -882,7 +1244,7 @@ def link_notes_and_ground_explanations(questions: list[dict], notes_path: Path) 
 
         ans_set = set(q["answer"])
         correct_texts = " ".join(o["text"] for o in q["options"] if o["key"] in ans_set)
-        q_text = f"{q['stem']} {correct_texts} {q.get('explanation', '')}"
+        q_text = norm_digit_spaces(f"{q['stem']} {correct_texts} {q.get('explanation', '')}")
         q_grams = set(cjk_bigrams(q_text).keys())
 
         scored: list[tuple[float, int, dict]] = []
@@ -930,141 +1292,255 @@ def link_notes_and_ground_explanations(questions: list[dict], notes_path: Path) 
             q["explanation"] = built
 
 
-# Curated canonical summary questions strictly grounded verbatim in knowledge_notes.json
-# Used only where raw source banks have zero direct coverage or fragmented micro-points.
-CANONICAL_SUMMARY_BY_POINT: dict[str, dict] = {
-    "ch4-s2-p3": {
+# Carefully authored exam questions strictly grounded verbatim in 新教材-全面版 knowledge_notes.json
+# Covers NotePoints where public banks lack a direct match or miss the tagged 单选/多选 exam angle.
+CANONICAL_AUTHORED_BY_POINT: dict[str, dict] = {
+    "ch1-s3-p2": {
         "type": "multiple",
-        "stem": "检验党和国家一切工作的最高标准，就是看（　）。",
+        "stem": "全面贯彻党的基本理论、基本路线、基本方略，具有十分重大的意义，这就是“两个事关”，即（　）。",
         "options": [
-            {"key": "A", "text": "人民拥护不拥护"},
-            {"key": "B", "text": "人民赞成不赞成"},
-            {"key": "C", "text": "人民高兴不高兴"},
-            {"key": "D", "text": "人民答应不答应"},
-            {"key": "E", "text": "资本回报高不高"},
+            {"key": "A", "text": "事关党的前途命运"},
+            {"key": "B", "text": "事关中国特色社会主义事业兴衰成败"},
+            {"key": "C", "text": "事关世界各国政党执政模式"},
+            {"key": "D", "text": "事关全球市场短期波动"},
+        ],
+        "answer": ["A", "B"],
+        "answerStr": "AB",
+        "explanation": "正确答案为AB。依据《新教材-全面版》要点【贯彻基本理论、基本路线、基本方略的“两个事关”】：全面贯彻党的基本理论、基本路线、基本方略，事关党的前途命运，事关中国特色社会主义事业兴衰成败。",
+    },
+    "ch1-s3-p5": {
+        "type": "multiple",
+        "stem": "推动中国特色社会主义不断开拓前进，必须增强斗争本领，对（　）的风险挑战，要敢于斗争、善于斗争。",
+        "options": [
+            {"key": "A", "text": "危害中国共产党领导和我国社会主义制度"},
+            {"key": "B", "text": "危害我国主权、安全、发展利益"},
+            {"key": "C", "text": "危害我国核心利益和重大原则"},
+            {"key": "D", "text": "危害我国人民根本利益和第二个百年奋斗目标实现"},
         ],
         "answer": ["A", "B", "C", "D"],
         "answerStr": "ABCD",
-        "explanation": "正确答案为ABCD。依据教材要点【检验一切工作的最高标准】：检验我们一切工作的成效，最终都要看人民是否真正得到了实惠，人民生活是否真正得到了改善，人民权益是否真正得到了保障；人民拥护不拥护、赞成不赞成、高兴不高兴、答应不答应是衡量一切工作得失的根本标准。",
+        "explanation": "正确答案为ABCD。依据《新教材-全面版》要点【推动中国特色社会主义不断开拓前进】：凡是危害中国共产党领导和我国社会主义制度、危害我国主权安全发展利益、危害我国核心利益和重大原则、危害我国人民根本利益、危害实现第二个百年奋斗目标和民族复兴的各种风险挑战，都要坚决进行斗争。",
     },
-    "ch8-s4-p4": {
-        "type": "single",
-        "stem": "全面贯彻党的宗教工作基本方针，必须坚持我国宗教（　）方向，积极引导宗教与社会主义社会相适应。",
-        "options": [
-            {"key": "A", "text": "中国化"},
-            {"key": "B", "text": "国际化"},
-            {"key": "C", "text": "世俗化"},
-            {"key": "D", "text": "市场化"},
-        ],
-        "answer": ["A"],
-        "answerStr": "A",
-        "explanation": "正确答案为A（中国化）。依据教材要点【坚持我国宗教中国化方向】：全面贯彻党的宗教工作基本方针，坚持我国宗教中国化方向，积极引导宗教与社会主义社会相适应，用社会主义核心价值观引领、用中华优秀传统文化浸润宗教，依法管理宗教事务。",
-    },
-    "ch9-s2-p4": {
-        "type": "single",
-        "stem": "完善党内法规体系，必须坚持（　）有机统一，确保党依据宪法法律治国理政、依据党内法规管党治党。",
-        "options": [
-            {"key": "A", "text": "依法治国与依规治党"},
-            {"key": "B", "text": "以德治国与舆论监督"},
-            {"key": "C", "text": "行政执法与社会自治"},
-            {"key": "D", "text": "行业自律与基层协商"},
-        ],
-        "answer": ["A"],
-        "answerStr": "A",
-        "explanation": "正确答案为A（依法治国与依规治党）。依据教材要点【完善党内法规体系】：坚持依法治国与依规治党有机统一，发挥党内法规在管党治党、依法执政中的重要作用，确保党依据宪法法律治国理政、依据党内法规管党治党。",
-    },
-    "ch10-s2-p4": {
+    "ch2-s2-p5": {
         "type": "multiple",
-        "stem": "落实意识形态工作责任制、牢牢掌握党对意识形态工作领导权，必须坚持（　）。",
+        "stem": "中国式现代化是中国共产党领导的社会主义现代化，党的领导直接关系中国式现代化的根本方向、前途命运、最终成败。这是因为党的领导（　）。",
         "options": [
-            {"key": "A", "text": "党管宣传"},
-            {"key": "B", "text": "党管意识形态"},
-            {"key": "C", "text": "党管媒体"},
-            {"key": "D", "text": "舆论完全放任自流"},
-        ],
-        "answer": ["A", "B", "C"],
-        "answerStr": "ABC",
-        "explanation": "正确答案为ABC。依据教材要点【落实意识形态工作责任制与舆论阵地】：必须坚持党管宣传、党管意识形态、党管媒体，坚持政治家办报、办刊、办台、办新闻网站，建强用好网络空间，巩固壮大主流思想舆论。",
-    },
-    "ch11-s1-p4": {
-        "type": "multiple",
-        "stem": "兜住、兜准、兜牢民生底线，要坚持把群众冷暖放在心上，重点抓好（　）民生建设。",
-        "options": [
-            {"key": "A", "text": "基础性"},
-            {"key": "B", "text": "普惠性"},
-            {"key": "C", "text": "兜底性"},
-            {"key": "D", "text": "营利性"},
-        ],
-        "answer": ["A", "B", "C"],
-        "answerStr": "ABC",
-        "explanation": "正确答案为ABC。依据教材要点【兜住、兜准、兜牢民生底线】：坚持把群众冷暖放在心上，重点抓好基础性、普惠性、兜底性民生建设，健全分层分类的社会救助体系，确保困难群众基本生活得到有效保障。",
-    },
-    "ch14-s1-p4": {
-        "type": "single",
-        "stem": "军队是要准备打仗的，一切工作都必须坚持（　），向能打仗、打胜仗聚焦，确保召之即来、来之能战、战之必胜。",
-        "options": [
-            {"key": "A", "text": "战斗力标准"},
-            {"key": "B", "text": "规模扩张标准"},
-            {"key": "C", "text": "经济效益标准"},
-            {"key": "D", "text": "礼仪形式标准"},
-        ],
-        "answer": ["A"],
-        "answerStr": "A",
-        "explanation": "正确答案为A（战斗力标准）。依据教材要点【军事力量与备战打仗】：军队是要准备打仗的，一切工作都必须坚持战斗力标准，向能打仗、打胜仗聚焦，确保召之即来、来之能战、战之必胜。",
-    },
-    "ch14-s2-p4": {
-        "type": "single",
-        "stem": "贯彻新时代军事战略方针，必须坚持（　）战略思想，坚持以战领建、以备促建，增强塑造态势、管控危机、遏制战争、打赢战争的能力。",
-        "options": [
-            {"key": "A", "text": "积极防御"},
-            {"key": "B", "text": "全面进攻"},
-            {"key": "C", "text": "先发制人"},
-            {"key": "D", "text": "单边威慑"},
-        ],
-        "answer": ["A"],
-        "answerStr": "A",
-        "explanation": "正确答案为A（积极防御）。依据教材要点【坚持新时代军事战略方针】：贯彻新时代军事战略方针，坚持积极防御战略思想，坚持以战领建、以备促建，增强塑造态势、管控危机、遏制战争、打赢战争的能力。",
-    },
-    "ch17-s1-p4": {
-        "type": "single",
-        "stem": "从党的十八大提出“打铁还需自身硬”到党的十九大、二十大强调“（　）”，反映了党中央坚持党要管党、全面从严治党的坚定决心和政治担当。",
-        "options": [
-            {"key": "A", "text": "打铁必须自身硬"},
-            {"key": "B", "text": "抓好经济即可"},
-            {"key": "C", "text": "全面放松管党"},
-            {"key": "D", "text": "淡化政治纪律"},
-        ],
-        "answer": ["A"],
-        "answerStr": "A",
-        "explanation": "正确答案为A（打铁必须自身硬）。依据教材要点【“打铁必须自身硬”】：从党的十八大提出“打铁还需自身硬”到党的十九大、二十大强调“打铁必须自身硬”，反映了党中央坚持党要管党、全面从严治党的坚定决心和政治担当。",
-    },
-    "ch17-s4-p2": {
-        "type": "multiple",
-        "stem": "全面从严治党一刻不能放松，党长期面临的“四种危险”包括（　）。",
-        "options": [
-            {"key": "A", "text": "精神懈怠危险"},
-            {"key": "B", "text": "能力不足危险"},
-            {"key": "C", "text": "脱离群众危险"},
-            {"key": "D", "text": "消极腐败危险"},
-            {"key": "E", "text": "增长放缓危险"},
+            {"key": "A", "text": "决定中国式现代化的根本性质"},
+            {"key": "B", "text": "确保中国式现代化锚定目标行稳致远"},
+            {"key": "C", "text": "激发建设中国式现代化的强劲动力"},
+            {"key": "D", "text": "凝聚建设中国式现代化的磅礴力量"},
         ],
         "answer": ["A", "B", "C", "D"],
         "answerStr": "ABCD",
-        "explanation": "正确答案为ABCD。依据教材要点【党面临的“四大考验”和“四种危险”】：党面临的执政考验、改革开放考验、市场经济考验、外部环境考验“四大考验”将长期存在，精神懈怠危险、能力不足危险、脱离群众危险、消极腐败危险“四种危险”将长期存在。",
+        "explanation": "正确答案为ABCD。依据《新教材-全面版》要点【为什么中国式现代化是党领导的社会主义现代化】：党的领导决定中国式现代化的根本性质，确保中国式现代化锚定目标行稳致远，激发建设中国式现代化的强劲动力，凝聚建设中国式现代化的磅礴力量。",
+    },
+    "ch3-s3-p4": {
+        "type": "single",
+        "stem": "健全党中央对重大工作的领导体制，要健全和完善（　），这是我们党的优良传统和宝贵经验，确保党中央政令畅通、令行禁止。",
+        "options": [
+            {"key": "A", "text": "中央重大决策部署落实机制"},
+            {"key": "B", "text": "地方独立立法裁量机制"},
+            {"key": "C", "text": "市场自发配置资源机制"},
+            {"key": "D", "text": "行业协会自我监督机制"},
+        ],
+        "answer": ["A"],
+        "answerStr": "A",
+        "explanation": "正确答案为A（中央重大决策部署落实机制）。依据《新教材-全面版》要点【健全党中央对重大工作的领导体制】：健全党中央对重大工作的领导体制，完善中央重大决策部署落实机制，是我们党的优良传统和宝贵经验。",
+    },
+    "ch4-s1-p2": {
+        "type": "multiple",
+        "stem": "中国共产党的百年奋斗史，本质上就是一部（　）的历史。",
+        "options": [
+            {"key": "A", "text": "党与人民心心相印"},
+            {"key": "B", "text": "党与人民同甘共苦"},
+            {"key": "C", "text": "党领导人民团结奋斗"},
+            {"key": "D", "text": "党带领人民不断前进"},
+        ],
+        "answer": ["A", "B", "C", "D"],
+        "answerStr": "ABCD",
+        "explanation": "正确答案为ABCD。依据《新教材-全面版》要点【党的百年奋斗史就是一部与人民心连心的历史】：党的百年奋斗史是一部党与人民心心相印、同甘共苦的历史，是一部党领导人民团结奋斗、带领人民不断前进的历史。",
+    },
+    "ch4-s2-p5": {
+        "type": "multiple",
+        "stem": "树立和践行正确政绩观，评价干部的工作成效更要看（　）。",
+        "options": [
+            {"key": "A", "text": "人民的生活好不好"},
+            {"key": "B", "text": "民生是否改善"},
+            {"key": "C", "text": "生态是否良好"},
+            {"key": "D", "text": "社会是否进步"},
+        ],
+        "answer": ["A", "B", "C", "D"],
+        "answerStr": "ABCD",
+        "explanation": "正确答案为ABCD。依据《新教材-全面版》要点【树立正确政绩观与评价干部“四个看”】：评价干部的工作成效更要看人民的生活好不好、民生是否改善、生态是否良好、社会是否进步。",
+    },
+    "ch6-s4-p7": {
+        "type": "single",
+        "stem": "在“相似概念辨析”中，建设社会主义现代化国家的“重要组成部分”“重要内容和保障”“战略要求”分别对应不同的建设目标。其中“重要组成部分”对应的是（　）。",
+        "options": [
+            {"key": "A", "text": "建设法治中国"},
+            {"key": "B", "text": "建设美丽中国"},
+            {"key": "C", "text": "建设平安中国"},
+            {"key": "D", "text": "建设世界一流军队"},
+        ],
+        "answer": ["A"],
+        "answerStr": "A",
+        "explanation": "正确答案为A（建设法治中国）。依据《新教材-全面版》要点【相似概念辨析汇总（深化拓展）】：“重要组成部分”对应建设法治中国，“重要目标”对应建设美丽中国/提高社会文明程度，“重要内容和保障”对应建设平安中国，“战略要求”对应建军一百年奋斗目标及建成世界一流军队。",
+    },
+    "ch7-s3-p2": {
+        "type": "single",
+        "stem": "打赢关键核心技术攻坚战，必须把关键核心技术掌握在自己手中，深入推进科技体制改革，发挥（　）优势开展科技攻关。",
+        "options": [
+            {"key": "A", "text": "新型举国体制"},
+            {"key": "B", "text": "纯市场自由放任"},
+            {"key": "C", "text": "单一企业闭门研发"},
+            {"key": "D", "text": "完全依赖技术引进"},
+        ],
+        "answer": ["A"],
+        "answerStr": "A",
+        "explanation": "正确答案为A（新型举国体制）。依据《新教材-全面版》要点【打赢关键核心技术攻坚战】：关键核心技术必须掌握在自己手中，要深入推进科技体制改革，发挥新型举国体制优势开展科技攻关。",
+    },
+    "ch7-s4-p3": {
+        "type": "single",
+        "stem": "按照人才强国建设三阶段战略谋划，到（　）年，适应高质量发展的人才制度体系基本形成。",
+        "options": [
+            {"key": "A", "text": "2025"},
+            {"key": "B", "text": "2030"},
+            {"key": "C", "text": "2035"},
+            {"key": "D", "text": "2050"},
+        ],
+        "answer": ["B"],
+        "answerStr": "B",
+        "explanation": "正确答案为B（2030）。依据《新教材-全面版》要点【人才强国建设三阶段战略谋划】：2025年全社会研发经费投入大幅增长等，2030年适应高质量发展的人才制度体系基本形成等，2035年形成我国在诸多领域人才竞争比较优势等。",
+    },
+    "ch10-s3-p2": {
+        "type": "multiple",
+        "stem": "培育和践行社会主义核心价值观，要注重区分层次、突出重点，使社会主义核心价值观真正发挥作用，必须推动其（　）。",
+        "options": [
+            {"key": "A", "text": "成为广泛的社会共识"},
+            {"key": "B", "text": "内化为人们的精神追求"},
+            {"key": "C", "text": "外化为人们的自觉行动"},
+            {"key": "D", "text": "停留在口号宣传层面"},
+        ],
+        "answer": ["A", "B", "C"],
+        "answerStr": "ABC",
+        "explanation": "正确答案为ABC。依据《新教材-全面版》要点【培育和践行社会主义核心价值观的实践要求】：社会主义核心价值观只有成为广泛的社会共识，内化为人们的精神追求，外化为人们的自觉行动，才能真正在社会生活中发挥作用。",
+    },
+    "ch13-s3-p3": {
+        "type": "single",
+        "stem": "面对新形势下国家安全和社会稳定面临的增多威胁和挑战，必须居安思危、未雨绸缪，坚持（　）。",
+        "options": [
+            {"key": "A", "text": "底线思维和极限思维"},
+            {"key": "B", "text": "冒险主义和孤注一掷"},
+            {"key": "C", "text": "消极防御和被动应对"},
+            {"key": "D", "text": "重发展而轻安全思维"},
+        ],
+        "answer": ["A"],
+        "answerStr": "A",
+        "explanation": "正确答案为A（底线思维和极限思维）。依据《新教材-全面版》要点【坚持底线思维和极限思维】：面对新形势下国家安全和社会稳定面临的增多威胁和挑战，必须坚持底线思维和极限思维，居安思危、未雨绸缪。",
+    },
+    "ch14-s1-p7": {
+        "type": "multiple",
+        "stem": "当今世界正经历百年未有之大变局，我国国家安全面临来自外部的安全挑战突出表现为（　）对世界和平与发展构成巨大威胁。",
+        "options": [
+            {"key": "A", "text": "霸权主义"},
+            {"key": "B", "text": "强权政治"},
+            {"key": "C", "text": "冷战思维"},
+            {"key": "D", "text": "人类命运共同体理念"},
+        ],
+        "answer": ["A", "B", "C"],
+        "answerStr": "ABC",
+        "explanation": "正确答案为ABC。依据《新教材-全面版》要点【霸权主义、强权政治、冷战思维带来的安全挑战】：霸权主义、强权政治、冷战思维对世界和平与发展构成巨大威胁，霸权霸道霸凌行径有恃无恐，国家安全面临的风险和挑战明显增多。",
+    },
+    "ch15-s1-p5": {
+        "type": "single",
+        "stem": "“一国两制”伟大构想最早是为解决台湾问题提出的，但首先运用于解决香港和澳门问题。香港、澳门问题是历史上（　）侵略中国遗留下来的问题。",
+        "options": [
+            {"key": "A", "text": "殖民主义"},
+            {"key": "B", "text": "封建主义"},
+            {"key": "C", "text": "军国主义"},
+            {"key": "D", "text": "地方割据"},
+        ],
+        "answer": ["A"],
+        "answerStr": "A",
+        "explanation": "正确答案为A（殖民主义）。依据《新教材-全面版》要点【“一国两制”首先运用于解决香港和澳门问题】：香港、澳门问题是历史上殖民主义侵略中国遗留下来的问题，与台湾问题的性质不同。",
+    },
+    "ch16-s2-p5": {
+        "type": "single",
+        "stem": "中国外交是人民的外交，始终坚定维护人民利益。其中，积极开展（　）是中国外交的优良传统和鲜明特色。",
+        "options": [
+            {"key": "A", "text": "民间外交"},
+            {"key": "B", "text": "秘密外交"},
+            {"key": "C", "text": "炮舰外交"},
+            {"key": "D", "text": "单边外交"},
+        ],
+        "answer": ["A"],
+        "answerStr": "A",
+        "explanation": "正确答案为A（民间外交）。依据《新教材-全面版》要点【坚持外交为民】：中国外交坚持为了人民、服务人民，坚定维护我国海外公民和法人正当权益；积极开展民间外交，是中国外交的优良传统和鲜明特色。",
+    },
+    "ch16-s2-p6": {
+        "type": "multiple",
+        "stem": "关于中国独立自主的和平外交政策的基本立场，下列符合教材表述的有（　）。",
+        "options": [
+            {"key": "A", "text": "始终根据事物本身的是非曲直决定自己的立场和政策"},
+            {"key": "B", "text": "坚持国家不分大小、强弱、贫富一律平等"},
+            {"key": "C", "text": "尊重各国人民自主选择的发展道路和社会制度"},
+            {"key": "D", "text": "坚决反对一切形式的霸权主义和强权政治"},
+        ],
+        "answer": ["A", "B", "C", "D"],
+        "answerStr": "ABCD",
+        "explanation": "正确答案为ABCD。依据《新教材-全面版》要点【根据是非曲直决定立场，坚持国家一律平等】：中国始终根据事物本身的是非曲直决定立场政策，坚持国家不分大小强弱贫富一律平等，尊重各国自主选择的发展道路，坚决反对霸权主义、强权政治和干涉别国内政。",
+    },
+    "ch17-s4-p3": {
+        "type": "multiple",
+        "stem": "时刻保持解决大党独有难题的清醒和坚定，必须深刻认识到全面从严治党和党的自我革命（　）。",
+        "options": [
+            {"key": "A", "text": "永远在路上"},
+            {"key": "B", "text": "是一个长期而艰巨的过程"},
+            {"key": "C", "text": "要以清醒的自觉、持续的定力破解难题"},
+            {"key": "D", "text": "展现了党历经百年沧桑依然风华正茂的精神状态"},
+        ],
+        "answer": ["A", "B", "C", "D"],
+        "answerStr": "ABCD",
+        "explanation": "正确答案为ABCD。依据《新教材-全面版》要点【时刻保持解决大党独有难题的清醒和坚定】：全面从严治党永远在路上，党的自我革命永远在路上，是一个长期而艰巨的过程，要以清醒的自觉和持续的定力破解难题，展现党依然风华正茂的精神状态。",
+    },
+    "ch18-s1-p2": {
+        "type": "single",
+        "stem": "坚定理想信念、筑牢信仰之基，要深刻领悟“两个确立”的决定性意义，不断增进对党的创新理论的政治认同、思想认同、理论认同和（　）。",
+        "options": [
+            {"key": "A", "text": "情感认同"},
+            {"key": "B", "text": "形式认同"},
+            {"key": "C", "text": "口头认同"},
+            {"key": "D", "text": "被动认同"},
+        ],
+        "answer": ["A"],
+        "answerStr": "A",
+        "explanation": "正确答案为A（情感认同）。依据《新教材-全面版》要点【坚定理想信念，筑牢信仰之基】：要不断增进对党的创新理论的政治认同、思想认同、理论认同、情感认同。",
+    },
+    "ch18-s1-p3": {
+        "type": "multiple",
+        "stem": "提高理论水平、弘扬马克思主义学风，学习习近平新时代中国特色社会主义思想应当坚持（　）。",
+        "options": [
+            {"key": "A", "text": "读原著、学原文、悟原理"},
+            {"key": "B", "text": "发扬理论联系实际的优良学风"},
+            {"key": "C", "text": "做到学思用贯通、知信行统一"},
+            {"key": "D", "text": "脱离实际的教条式背诵"},
+        ],
+        "answer": ["A", "B", "C"],
+        "answerStr": "ABC",
+        "explanation": "正确答案为ABC。依据《新教材-全面版》要点【提高理论水平，弘扬马克思主义学风】：要坚持读原著、学原文、悟原理，发扬理论联系实际的优良学风，做到学思用贯通、知信行统一，把马克思主义看家本领学到手。",
     },
     "ch18-s1-p4": {
         "type": "multiple",
-        "stem": "当代中国青年要坚定不移听党话、跟党走，怀抱梦想又脚踏实地，敢想敢为又善作善成，立志做（　）的新时代好青年。",
+        "stem": "当代中国青年要坚定不移听党话、跟党走，把党的创新理论转化为实践力量，立志做（　）的新时代好青年。",
         "options": [
             {"key": "A", "text": "有理想"},
             {"key": "B", "text": "敢担当"},
             {"key": "C", "text": "能吃苦"},
             {"key": "D", "text": "肯奋斗"},
-            {"key": "E", "text": "求安逸"},
         ],
         "answer": ["A", "B", "C", "D"],
         "answerStr": "ABCD",
-        "explanation": "正确答案为ABCD。依据教材要点【立志做新时代好青年，勇担民族复兴重任】：广大青年要坚定不移听党话、跟党走，立志做有理想、敢担当、能吃苦、肯奋斗的新时代好青年，让青春在全面建设社会主义现代化国家的火热实践中绽放绚丽之花。",
+        "explanation": "正确答案为ABCD。依据《新教材-全面版》要点【增强实践能力，立志做新时代好青年】：广大青年要坚定不移听党话、跟党走，立志做有理想、敢担当、能吃苦、肯奋斗的新时代好青年。",
     },
 }
 
@@ -1087,16 +1563,19 @@ def jaccard_sim(a: set[str], b: set[str]) -> float:
 
 
 def is_clean_for_jingxuan(q: dict) -> bool:
-    """Filter out noisy, anecdotal, overly bloated, or malformed items from jingxuan candidacy."""
+    """Filter out noisy, anecdotal, outdated, overly bloated, or malformed items from jingxuan candidacy."""
     stem = q["stem"].strip()
     qtype = q["type"]
     if len(stem) < 10 or len(stem) > 115:
         return False
     if stem.startswith(("，", "、", "。", "；")):
         return False
+    if stem.count("（") != stem.count("）") or stem.count("“") != stem.count("”"):
+        return False
     anecdote_markers = (
         "某单位", "某市", "某县", "某村", "某高校", "某企业",
         "小李", "小张", "小王", "一颗苹果", "辽宁考察", "学习沙龙",
+        "目前的小康社会", "到建党一百年时建成", "贫困人口稳定脱贫", "三期叠加",
     )
     if any(m in stem for m in anecdote_markers):
         return False
@@ -1116,14 +1595,13 @@ def is_clean_for_jingxuan(q: dict) -> bool:
         ot = o["text"].strip()
         if not ot or len(ot) > 65:
             return False
-        # Reject OCR-merged options like '共同繁荣E清洁美丽' or embedded option prefixes
         if re.search(r"[B-E][\u4e00-\u9fff]{2,}|[A-E][\.、．]\s*[\u4e00-\u9fff]", ot):
             return False
     return True
 
 
 def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> list[dict]:
-    """Curate ~390-420 high-signal, non-redundant questions covering 100% of 234 knowledge points."""
+    """Curate ~560 high-signal, non-redundant questions covering 100% of all NotePoints in 全面版."""
     notes_data = json.loads(notes_path.read_text(encoding="utf-8"))
     sections = notes_data.get("sections", {})
 
@@ -1145,6 +1623,11 @@ def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> li
                 for c in re.findall(r"\{\{([^{}]+)\}\}", raw_content)
                 if len(c.strip()) >= 2
             ]
+            hd = norm_digit_spaces(pt.get("heading", ""))
+            for h_part in re.split(r"[与、，：（）()“”]", hd):
+                h_part = h_part.strip()
+                if 3 <= len(h_part) <= 12 and h_part not in clozes:
+                    clozes.append(h_part)
             tags = [norm_digit_spaces(t.strip()) for t in (pt.get("tags") or []) if len(t.strip()) >= 2]
             info = {
                 "id": pt["id"],
@@ -1154,7 +1637,7 @@ def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> li
                 "plain": plain,
                 "clozes": clozes,
                 "tags": tags,
-                "grams": char_bigram_set(pt["heading"] + " " + plain),
+                "grams": char_bigram_set(hd + " " + plain),
             }
             all_points.append(info)
             points_by_sec[sid].append(info)
@@ -1168,15 +1651,17 @@ def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> li
         q_txt = norm_digit_spaces(f"{q['stem']} {ans_txt}")
         q_grams = char_bigram_set(q_txt)
         n_banks = len(stem_banks[(q["type"], normalize_stem(q["stem"]))])
-        consensus = 35 if n_banks >= 3 else (20 if n_banks == 2 else 0)
+        consensus = 38 if n_banks >= 3 else (20 if n_banks == 2 else 0)
+        gaoxiao_bonus = 18 if q["bankId"] == "gaoxiao_905" else 0
         expl = q.get("explanation", "")
         has_real_expl = not expl.startswith(("本题判断为", "正确答案为")) and len(expl) >= 25
         struct_bonus = (
-            (10 if q["type"] in ("single", "multiple") and len(q["options"]) in (4, 5) else 0)
+            gaoxiao_bonus
+            + (10 if q["type"] in ("single", "multiple") and len(q["options"]) in (4, 5) else 0)
             + (6 if 16 <= len(q["stem"]) <= 75 else 0)
             + (4 if any(b in q["stem"] for b in ("（）", "（　）", "____")) else 0)
             + (8 if has_real_expl else 0)
-            + (4 if "教材原文" in expl else 0)
+            + (4 if ("教材原文" in expl or "教材第" in expl) else 0)
         )
         judge_bonus = 0
         if q["type"] == "judge":
@@ -1189,6 +1674,8 @@ def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> li
         pid = pt["id"]
         sid = pt["sid"]
         cid = pt["cid"]
+        want_single = any("单选" in t or "帽子题" in t for t in pt["tags"])
+        want_multi = any("多选" in t for t in pt["tags"])
         for q, q_txt, q_grams, consensus, struct_bonus, judge_bonus in q_features:
             same_sec = 1 if q["sectionId"] == sid else 0
             same_ch = 1 if q["chapterId"] == cid else 0
@@ -1196,21 +1683,23 @@ def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> li
             tag_hits = sum(1 for t in pt["tags"] if t in q_txt)
             gram_ov = len(pt["grams"] & q_grams)
 
-            if not same_ch and not (cloze_hits >= 1 and gram_ov >= 4):
-                continue
-            if cid == "ch18" and not same_ch and not any(
-                k in q_txt for k in ("马克思主义行", "学思用贯通", "政治认同", "新时代好青年", "青年一代", "青年学生")
-            ):
+            if not same_ch:
                 continue
             if cloze_hits == 0 and gram_ov < 5:
                 continue
 
+            type_tag_bonus = 0.0
+            if q["type"] == "single" and want_single:
+                type_tag_bonus += 10.0
+            if q["type"] == "multiple" and want_multi:
+                type_tag_bonus += 10.0
+
             align_score = cloze_hits * 11.0 + tag_hits * 6.0 + gram_ov * 1.1 + same_sec * 4.0 + same_ch * 3.0
-            total_score = consensus + align_score + struct_bonus + judge_bonus
+            total_score = consensus + align_score + struct_bonus + judge_bonus + type_tag_bonus
             cands_by_pt[pid].append((total_score, q, q_grams, cloze_hits))
         cands_by_pt[pid].sort(key=lambda x: x[0], reverse=True)
 
-    # 5. Select Pass 1: 1 best item for every single point (all 234 points!)
+    # 5. Select Pass 1: 1 best item for every single point (all 350 points!)
     selected_by_pt: dict[str, list[dict]] = defaultdict(list)
     selected_by_sec_grams: dict[str, list[set[str]]] = defaultdict(list)
     used_keys: set[tuple[str, str]] = set()
@@ -1228,25 +1717,44 @@ def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> li
         selected_by_pt[pid].append(q_obj)
         return True
 
-    # Sort points so sparse points claim their best unique real candidates first
     points_ordered = sorted(all_points, key=lambda p: len(cands_by_pt[p["id"]]))
     for pt in points_ordered:
         pid = pt["id"]
         sid = pt["sid"]
-        # Use curated canonical summary for points with weak/zero real coverage
-        if pid in CANONICAL_SUMMARY_BY_POINT:
-            c_item = dict(CANONICAL_SUMMARY_BY_POINT[pid])
-            c_grams = char_bigram_set(c_item["stem"] + " " + " ".join(o["text"] for o in c_item["options"]))
+        if pid in CANONICAL_AUTHORED_BY_POINT:
+            c_item = dict(CANONICAL_AUTHORED_BY_POINT[pid])
+            # Deterministically shuffle options A-D per point id so authored items have no A-key bias
+            import hashlib
+            import random
+            seed_int = int(hashlib.sha256(pid.encode("utf-8")).hexdigest()[:8], 16)
+            rng = random.Random(seed_int)
+            orig_opts = list(c_item["options"])
+            old_ans_texts = {o["text"] for o in orig_opts if o["key"] in set(c_item["answer"])}
+            rng.shuffle(orig_opts)
+            keys = "ABCDEF"
+            new_opts = [{"key": keys[i], "text": orig_opts[i]["text"]} for i in range(len(orig_opts))]
+            new_ans = [o["key"] for o in new_opts if o["text"] in old_ans_texts]
+            new_ans_str = "".join(new_ans)
+            c_item["options"] = new_opts
+            c_item["answer"] = new_ans
+            c_item["answerStr"] = new_ans_str
+            expl = c_item["explanation"]
+            if c_item["type"] == "single":
+                ans_txt = next(o["text"] for o in new_opts if o["key"] == new_ans[0])
+                expl = re.sub(r"^正确答案为[A-F]（[^）]+）", f"正确答案为{new_ans_str}（{ans_txt}）", expl)
+            else:
+                expl = re.sub(r"^正确答案为[A-F]+", f"正确答案为{new_ans_str}", expl)
+            c_item["explanation"] = expl
+            c_grams = char_bigram_set(c_item["stem"] + " " + " ".join(o["text"] for o in new_opts))
             c_item["_target_sid"] = sid
             c_item["_target_pids"] = [pid]
             if try_add(pid, sid, c_item, c_grams, enforce_sim=False):
                 continue
 
-        # Prefer single or multiple over judge as the primary question for a point
         cands = cands_by_pt[pid]
         picked = False
         for pass_pref in (True, False):
-            for score, q, q_grams, _ in cands:
+            for _, q, q_grams, _ in cands:
                 if pass_pref and q["type"] == "judge":
                     continue
                 q_copy = dict(q)
@@ -1264,7 +1772,7 @@ def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> li
             q_copy["_target_pids"] = [pid]
             try_add(pid, sid, q_copy, q_grams, enforce_sim=False)
 
-    # 6. Pass 2: Add complementary 2nd question per point to reach target (~410 total: >=200 single, >=140 multi, ~45-50 judge)
+    # 6. Pass 2: Add complementary 2nd question per point up to TARGET_TOTAL (~560 <= 650)
     cur_counts = Counter(q["type"] for lst in selected_by_pt.values() for q in lst)
     total_cur = sum(cur_counts.values())
 
@@ -1280,17 +1788,15 @@ def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> li
             if q["type"] == "judge":
                 second_judge_cands.append((score, pid, sid, q, q_grams))
             else:
-                # Slightly favor single if single < 200 else balanced
-                type_boost = 12.0 if q["type"] == "single" else 10.0
+                type_boost = 12.0 if q["type"] == "multiple" else 10.0
                 second_sm_cands.append((score + type_boost, pid, sid, q, q_grams))
 
     second_sm_cands.sort(key=lambda x: x[0], reverse=True)
     second_judge_cands.sort(key=lambda x: x[0], reverse=True)
 
-    TARGET_TOTAL = 415
-    TARGET_JUDGE = 48
+    TARGET_TOTAL = 560
+    TARGET_JUDGE = 55
 
-    # Phase 2a: Select top high-trap judge questions up to TARGET_JUDGE (~48)
     for _, pid, sid, q, q_grams in second_judge_cands:
         if cur_counts["judge"] >= TARGET_JUDGE or total_cur >= TARGET_TOTAL:
             break
@@ -1303,7 +1809,6 @@ def curate_jingxuan_bank(existing_questions: list[dict], notes_path: Path) -> li
             cur_counts["judge"] += 1
             total_cur += 1
 
-    # Phase 2b: Fill remaining slots up to TARGET_TOTAL with complementary single & multiple
     for _, pid, sid, q, q_grams in second_sm_cands:
         if total_cur >= TARGET_TOTAL:
             break
@@ -1407,18 +1912,20 @@ def write_sources_md(
             "",
             "## Curated Sprint Bank Methodology (`jingxuan` / `集大成·极速精选库`)",
             "",
-            "The 4th bank (`jingxuan`) is deterministically curated from the 3 verified real source banks (`sizheng`, `fzu_meow`, `open_exam`) and `src/data/knowledge_notes.json` without modifying the 3 original banks:",
-            "- **Noise & Trivia Filtering**: Excludes bloated anecdotes/local trivia (`>115` chars or `<10` chars), malformed/OCR-merged option strings, non-4-option singles, and generic placeholder judges.",
-            "- **Cross-Bank Consensus & Cloze Scoring**: Groups candidates by knowledge point (`234` total points across all 19 chapters and 58 sections), prioritizing cross-bank consensus (items verified in 2–3 independent repositories), direct `{{关键词}}` cloze alignment, clean 4-option structure, and textbook-grounded explanations.",
-            "- **Diversity & Complementary Pairing**: Limits each knowledge point to 1–2 complementary, non-redundant questions (enforcing character 2-gram Jaccard similarity `< 0.55` within each section; pairing `single` + `multiple` or high-trap `judge`).",
-            "- **Uncovered & Canonical Consolidation**: Consolidates verbatim-grounded summary questions from `knowledge_notes.json` for points lacking clean direct source items (e.g., `ch14-s2-p4`, `ch11-s1-p4`, `ch14-s1-p4`, `ch17-s1-p4`, `ch17-s4-p2`, `ch18-s1-p4`, `ch10-s2-p4`, `ch8-s4-p4`, `ch9-s2-p4`, `ch4-s2-p3`), achieving **234/234 (100%)** knowledge-point coverage.",
+            "The 5th bank (`jingxuan`) is deterministically curated from the 4 public source banks (`sizheng`, `gaoxiao_905`, `fzu_meow`, `open_exam`) and the new `新教材-全面版` `src/data/knowledge_notes.json` (350 points across 58 sections):",
+            "- **Noise & Outdated-Era Filtering**: Excludes bloated anecdotes/local trivia (`>115` chars or `<10` chars), pre-2023 outdated phrasing, malformed/OCR-merged option strings, non-4-option singles, and generic placeholder judges.",
+            "- **Cross-Bank Consensus, Textbook Citations & Cloze Scoring**: Groups candidates across all 350 `全面版` `NotePoint`s, prioritizing `gaoxiao_905` 2023-textbook page-cited items, cross-bank consensus (items verified in 2–4 independent banks), `{{关键词}}` cloze & heading alignment, and `单选`/`多选` tag alignment.",
+            "- **Diversity & Complementary Pairing**: Limits each `NotePoint` to 1–2 complementary, non-redundant questions (enforcing character 2-gram Jaccard similarity `< 0.55` within each section; pairing `single` + `multiple` or high-trap `judge`).",
+            "- **100% `全面版` Point Closure**: Carefully authors 19 verbatim-grounded 4-option exam questions (`CANONICAL_AUTHORED_BY_POINT`) for `全面版` points lacking clean direct matches or missing a tagged `单选`/`多选` angle, achieving **350/350 (100%)** `NotePoint` coverage.",
             "",
             "## Repository Provenance",
             "",
             "| Repository | URL | Commit | Role / Bank | Raw Count | License / Notes |",
             "|---|---|---|---|---|---|",
             f"| `xueh0635-design/xigai-quiz-site` | https://github.com/xueh0635-design/xigai-quiz-site | `8feb83b8d856` | Bank `sizheng` (`content/questions.json`, excl. 97 fill-in & 2 corrupted duplicate judge items) | {raw_stats['sizheng']} | Public repo (`licenses/` present) |",
+            f"| `期末资料/外校公开习概题库905题.pdf` | Local university open archive (`期末资料.zip`) | — | Bank `gaoxiao_905` (905 items w/ 2023 textbook page-cited explanations) | {raw_stats['gaoxiao_905']} | Gitignored local archive |",
             f"| `ShaddockNH3/Meow-Politics-Helper` | https://github.com/ShaddockNH3/Meow-Politics-Helper | `0a5e09fedb50` | Bank `fzu_meow` (FZU 2024–2026 Xigai sets `clean_outputs/xigai_*`) | {raw_stats['fzu_meow']} | MIT License (`LICENSE`) |",
+            f"| `期末资料/分章节题库.pdf` + `模拟题.pdf` | Local archive (`期末资料.zip`) | — | Bank `open_exam` (chaptered single/multi/judge + 101 mock items) | {raw_stats['分章节题库.pdf'] + raw_stats['模拟题.pdf']} | Gitignored local archive |",
             f"| `ellelkktrraaa/xithought-12day` | https://github.com/ellelkktrraaa/xithought-12day | `d607f642d294` | Bank `open_exam` (2024/2025 Spring real exam & review objective items) | {raw_stats['xithought-12day']} | Public repo |",
             f"| `csz-2301/shuati_script_xigai` | https://github.com/csz-2301/shuati_script_xigai | `0e577f42a9de` | Bank `open_exam` (`题库.json`, 150 single-choice with per-option explanations) | {raw_stats['shuati_script_xigai']} | Public repo |",
             f"| `fircm/XGTest` | https://github.com/fircm/XGTest | `3e15195b949f` | Bank `open_exam` (`data.js`, 18-chapter single+multiple) | {raw_stats['XGTest']} | Public repo |",
@@ -1435,11 +1942,13 @@ def main() -> None:
     sec_tfidf, _ = build_section_corpus()
 
     sizheng_raw, sizheng_raw_cnt = load_bank_sizheng()
+    gaoxiao_raw, gaoxiao_raw_cnt = load_bank_gaoxiao_905()
     fzu_raw, fzu_raw_cnt = load_bank_fzu_meow()
     open_raw, open_raw_counts = load_bank_open_exam()
 
     bank_records = {
         "sizheng": dedup_bank_records(sizheng_raw),
+        "gaoxiao_905": dedup_bank_records(gaoxiao_raw),
         "fzu_meow": dedup_bank_records(fzu_raw),
         "open_exam": dedup_bank_records(open_raw),
     }
@@ -1464,7 +1973,7 @@ def main() -> None:
     section_counts: dict[str, Counter] = {sid: Counter() for sid in SECTION_META_MAP}
     total_type_counts: Counter = Counter()
 
-    for bspec in BANK_SPECS[:3]:
+    for bspec in BANK_SPECS[:4]:
         bid = bspec["id"]
         bname = bspec["name"]
         recs = bank_records[bid]
@@ -1566,7 +2075,7 @@ def main() -> None:
 
     output = {
         "meta": {
-            "title": "《习近平新时代中国特色社会主义思想概论》全三套期末题库",
+            "title": "《习近平新时代中国特色社会主义思想概论》全五套备考题库",
             "totalBanks": len(banks_out),
             "totalChapters": len(chapters_out),
             "totalSections": len(SECTION_META_MAP),
@@ -1589,6 +2098,7 @@ def main() -> None:
 
     raw_stats = {
         "sizheng": sizheng_raw_cnt,
+        "gaoxiao_905": gaoxiao_raw_cnt,
         "fzu_meow": fzu_raw_cnt,
         **open_raw_counts,
     }

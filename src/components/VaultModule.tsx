@@ -110,7 +110,26 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
     onToggleBookmark,
     onLock,
   }) => {
-    const [mode, setMode] = useState<VaultMode>('comprehensive');
+    const modeTabs: SmoothTabItem[] = useMemo(() => {
+      const tabs: SmoothTabItem[] = [];
+      if (data.comprehensive.length > 0) {
+        tabs.push({ id: 'comprehensive', title: '全面版', icon: BookOpen });
+      }
+      if (data.predicted.length > 0) {
+        tabs.push({ id: 'predicted', title: '押题版', icon: Flame });
+      }
+      if (data.sprint.length > 0) {
+        tabs.push({ id: 'sprint', title: '速成版', icon: Zap });
+      }
+      return tabs;
+    }, [data.comprehensive.length, data.predicted.length, data.sprint.length]);
+
+    const [mode, setMode] = useState<VaultMode>(() => {
+      if (data.comprehensive.length > 0) return 'comprehensive';
+      if (data.predicted.length > 0) return 'predicted';
+      if (data.sprint.length > 0) return 'sprint';
+      return 'predicted';
+    });
     const [guideOpen, setGuideOpen] = useState(false);
     const [query, setQuery] = useState('');
     const [activeQuiz, setActiveQuiz] = useState<{
@@ -133,15 +152,6 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
 
     const q = normalizeQuery(query);
     const isSearching = q.length > 0;
-
-    const modeTabs: SmoothTabItem[] = useMemo(
-      () => [
-        { id: 'comprehensive', title: '全面版', icon: BookOpen },
-        { id: 'predicted', title: '押题版', icon: Flame },
-        { id: 'sprint', title: '速成版', icon: Zap },
-      ],
-      [],
-    );
 
     const predQuestionsBySource = useMemo(() => {
       const map = new Map<string, VaultQuestion[]>();
@@ -421,20 +431,33 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                   <Sparkles aria-hidden="true" className="size-3" />
                   <span>私密冲刺库</span>
                 </Badge>
-                <SmoothTabs
-                  items={modeTabs}
-                  value={mode}
-                  onChange={(id) => {
-                    playSoftClick(soundEnabled);
-                    setMode(id as VaultMode);
-                    setActiveQuiz(null);
-                    setRevealedKeys({});
-                  }}
-                  label="资料版本切换"
-                  className="w-full sm:w-auto"
-                  tablistClassName="w-full justify-between sm:w-auto"
-                  tabClassName="flex-1 justify-center px-2.5 text-xs sm:flex-none sm:px-3"
-                />
+                {modeTabs.length === 1 ? (
+                  (() => {
+                    const only = modeTabs[0];
+                    const OnlyIcon = only.icon;
+                    return (
+                      <Badge variant="subtle" size="sm" className="gap-1.5 px-2.5 py-1">
+                        {OnlyIcon && <OnlyIcon aria-hidden="true" className="size-3.5" />}
+                        <span>{only.title}</span>
+                      </Badge>
+                    );
+                  })()
+                ) : (
+                  <SmoothTabs
+                    items={modeTabs}
+                    value={mode}
+                    onChange={(id) => {
+                      playSoftClick(soundEnabled);
+                      setMode(id as VaultMode);
+                      setActiveQuiz(null);
+                      setRevealedKeys({});
+                    }}
+                    label="资料版本切换"
+                    className="w-full sm:w-auto"
+                    tablistClassName="w-full justify-between sm:w-auto"
+                    tabClassName="flex-1 justify-center px-2.5 text-xs sm:flex-none sm:px-3"
+                  />
+                )}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -589,24 +612,24 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                   </>
                 )}
 
+                {mode === 'predicted' && (
+                  <Button
+                    variant={showTips ? 'secondary' : 'outline'}
+                    size="sm"
+                    aria-pressed={showTips}
+                    onClick={() => {
+                      playSoftClick(soundEnabled);
+                      setShowTips((v) => !v);
+                    }}
+                    className="gap-1.5"
+                  >
+                    <Flame aria-hidden="true" className="size-3.5" />
+                    <span>{showTips ? '红蓝考点高亮：开' : '红蓝考点高亮：关'}</span>
+                  </Button>
+                )}
+
                 {mode !== 'comprehensive' && activeQuizStats.all.length > 0 && (
                   <>
-                    {mode === 'predicted' && (
-                      <Button
-                        variant={showTips ? 'secondary' : 'outline'}
-                        size="sm"
-                        aria-pressed={showTips}
-                        onClick={() => {
-                          playSoftClick(soundEnabled);
-                          setShowTips((v) => !v);
-                        }}
-                        className="gap-1.5"
-                      >
-                        <Flame aria-hidden="true" className="size-3.5" />
-                        <span>{showTips ? '考情提示：显' : '考情提示：隐'}</span>
-                      </Button>
-                    )}
-
                     <Badge variant="subtle" size="sm" className="tabular-nums">
                       已测 {activeQuizStats.answered}/{activeQuizStats.all.length}
                     </Badge>
@@ -868,13 +891,24 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                 filteredPred.map((ch) => (
                   <Card key={ch.id} radius="2xl" surface="default" className="bui-enter">
                     <CardHeader className="pb-4">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant="outline" size="sm">
-                          押题版 · 高频出题点
-                        </Badge>
-                        <Badge variant="subtle" size="sm">
-                          {ch.items.length} 个考点
-                        </Badge>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge variant="outline" size="sm">
+                            押题版 · 高频出题点
+                          </Badge>
+                          <Badge variant="subtle" size="sm">
+                            {ch.items.length} 个考点
+                          </Badge>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
+                          <span className="inline-flex items-center gap-1 rounded border border-rose-200 bg-rose-50/90 px-1.5 py-0.5 font-medium text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300">
+                            红底 = 单选押题点
+                          </span>
+                          <span>·</span>
+                          <span className="inline-flex items-center gap-1 rounded border border-sky-200 bg-sky-50/90 px-1.5 py-0.5 font-medium text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-300">
+                            蓝底 = 多选押题点
+                          </span>
+                        </div>
                       </div>
                       <h2 className="mt-2 text-lg font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
                         {ch.title}
@@ -905,7 +939,12 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                                 {item.tips.map((tip, idx) => (
                                   <span
                                     key={idx}
-                                    className="inline-flex items-center rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-[11px] font-medium text-sky-700 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-300"
+                                    className={cn(
+                                      'inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium',
+                                      tip.includes('单选')
+                                        ? 'border-rose-200 bg-rose-50/90 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300'
+                                        : 'border-sky-200 bg-sky-50/90 text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-300',
+                                    )}
                                   >
                                     {tip}
                                   </span>
@@ -918,12 +957,31 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                                 {item.paragraphs.map((para, pIdx) => (
                                   <p key={pIdx}>
                                     {para.map((run, rIdx) => {
-                                      if (run.k === 'blue') {
-                                        if (!showTips) return null;
+                                      if (run.k === 'red') {
+                                        if (!showTips) {
+                                          return (
+                                            <React.Fragment key={rIdx}>{run.t}</React.Fragment>
+                                          );
+                                        }
                                         return (
                                           <span
                                             key={rIdx}
-                                            className="mx-1 inline-block rounded-md border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-xs font-medium text-sky-700 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-300"
+                                            className="mx-0.5 inline rounded-sm border border-rose-200 bg-rose-50/90 px-1 py-0.5 font-medium text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300"
+                                          >
+                                            {run.t}
+                                          </span>
+                                        );
+                                      }
+                                      if (run.k === 'blue') {
+                                        if (!showTips) {
+                                          return (
+                                            <React.Fragment key={rIdx}>{run.t}</React.Fragment>
+                                          );
+                                        }
+                                        return (
+                                          <span
+                                            key={rIdx}
+                                            className="mx-0.5 inline rounded-sm border border-sky-200 bg-sky-50/90 px-1 py-0.5 font-medium text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-300"
                                           >
                                             {run.t}
                                           </span>

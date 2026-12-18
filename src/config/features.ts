@@ -6,4 +6,4 @@
  *    and `public/data/vault_telemetry_catalog.json`.
  * 2. Set `VAULT_ENABLED = true` below and rebuild.
  */
-export const VAULT_ENABLED = false;
+export const VAULT_ENABLED = true;
