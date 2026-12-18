@@ -18,6 +18,7 @@
   - 全教材章节知识点挖空背诵 + 刷题错题直达本节关联考点。
   - 单选/判断答对自动连刷、各小节断点续刷、24 秒单题配速提示、`⌘K` / `Ctrl+K` 全局搜题。
   - 30 分钟全真机考模拟（50 单选 + 10 多选）、最薄弱 Top 3 小节诊断、错题红榜与连续答对 2 次自动移出机制。
+  - **跨设备 6 位云端同步（60 秒阅后即焚）**：在「备份与设置」中生成随机 6 位数字同步码（基于 BUI `VerificationCodeInput`），接收成功或 60 秒到期后服务器立即永久销毁；内置速率限制、弱码过滤、防扫号指数退避锁与全局喷洒熔断保护。
 
 ---
 
@@ -49,7 +50,7 @@ curl -fsSL https://raw.githubusercontent.com/HugehardJiang/xigai-exam-prep/main/
 `xigai-exam-prep` 与 `mayuan-exam-prep` 针对同机并存进行了完整隔离：
 - **默认端口隔离**：`xigai-exam-prep` 默认使用 **`17891`**（Docker / systemd / `serve.py` / 宝塔反代模板），本地离线启动脚本默认使用 **`8766`**，不会与 `mayuan-exam-prep`（`19178` / `8765`）冲突。
 - **安装目录与 CLI 隔离**：安装至 `/opt/xigai-exam-prep`（或 `~/.local/share/xigai-exam-prep`），注册全局命令 `xigai` 与 systemd 服务 `xigai-exam-prep.service`。
-- **遥测存储隔离**：可安全共用同一台服务器上的 Redis（所有 Key 均使用 `xg:` 前缀，与 `my:` 完全隔离）与 MySQL（默认独立库 `xigai_telemetry` 及用户 `xigai`）。
+- **遥测与同步存储隔离**：可安全共用同一台服务器上的 Redis（遥测 Key 使用 `xg:` 前缀、云端同步 Key 使用 `xigai:sync:*` 前缀，与 `my:` / `mayuan:sync:*` 完全隔离）与 MySQL（默认独立库 `xigai_telemetry` 及用户 `xigai`）。
 
 ### 3. `xigai` CLI 常用命令
 
@@ -95,8 +96,9 @@ npm run build
 # 题库数据一致性与打包脚本校验
 python3 -m unittest scripts/test_data_integrity.py
 python3 -m unittest scripts/test_telemetry_engine.py
+python3 -m unittest scripts/test_sync_engine.py
 bash -n deploy/install.sh
-python3 -m py_compile deploy/serve.py deploy/telemetry_engine.py scripts/package_release.py
+python3 -m py_compile deploy/serve.py deploy/telemetry_engine.py deploy/sync_engine.py scripts/package_release.py
 ```
 
 ---

@@ -20,7 +20,9 @@ import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
+from sync_engine import SyncConfig, SyncService
 from telemetry_engine import (
+    AsyncRedisPool,
     TelemetryConfig,
     TelemetryService,
     discover_questions_file,
@@ -80,6 +82,8 @@ KEEPALIVE_TIMEOUT_SEC = 15.0
 MAX_REQUESTS_PER_CONN = 1000
 MAX_HEADER_BYTES = 16384
 MAX_API_BODY_BYTES = 32768
+MAX_SYNC_UPLOAD_BYTES = 512 * 1024
+MAX_SYNC_DOWNLOAD_BYTES = 512
 
 
 @dataclasses.dataclass(frozen=True)
@@ -342,6 +346,7 @@ class AsyncHttpServer:
         health_entry: AssetEntry,
         access_log: bool = False,
         telemetry: TelemetryService | None = None,
+        sync_service: SyncService | None = None,
         app_version: str = "unknown",
         env_path: Path | None = None,
         serve_dir: Path | None = None,
@@ -351,6 +356,7 @@ class AsyncHttpServer:
         self.health_entry = health_entry
         self.access_log = access_log
         self.telemetry = telemetry
+        self.sync_service = sync_service
         self.app_version = app_version
         self.env_path = env_path
         self.serve_dir = serve_dir
@@ -477,7 +483,17 @@ class AsyncHttpServer:
                 else:
                     keep_alive = ("close" not in conn_header) and not is_last
 
-                if content_length > MAX_API_BODY_BYTES:
+                raw_path = urlsplit(target).path
+                clean_path = unquote(raw_path)
+
+                if clean_path == "/api/sync/upload":
+                    max_body = MAX_SYNC_UPLOAD_BYTES
+                elif clean_path == "/api/sync/download":
+                    max_body = MAX_SYNC_DOWNLOAD_BYTES
+                else:
+                    max_body = MAX_API_BODY_BYTES
+
+                if content_length > max_body:
                     writer.write(ERR_413_CLOSE)
                     await writer.drain()
                     break
@@ -489,8 +505,22 @@ class AsyncHttpServer:
                         timeout=KEEPALIVE_TIMEOUT_SEC,
                     )
 
-                raw_path = urlsplit(target).path
-                clean_path = unquote(raw_path)
+                if clean_path.startswith("/api/sync/"):
+                    await self._handle_sync(
+                        writer=writer,
+                        method=method,
+                        clean_path=clean_path,
+                        body_bytes=body_bytes,
+                        origin_header=origin_header,
+                        host_header=host_header,
+                        xff=xff,
+                        x_real_ip=x_real_ip,
+                        peer_ip=peer_ip,
+                        keep_alive=keep_alive,
+                    )
+                    if not keep_alive:
+                        break
+                    continue
 
                 if clean_path.startswith("/api/telemetry/"):
                     await self._handle_telemetry(
@@ -522,9 +552,14 @@ class AsyncHttpServer:
                     continue
 
                 if clean_path == "/healthz":
-                    if self.telemetry is not None:
+                    if self.telemetry is not None or self.sync_service is not None:
+                        health_obj: dict[str, Any] = {"status": "ok", "version": self.app_version}
+                        if self.telemetry is not None:
+                            health_obj.update(self.telemetry.health_fields())
+                        if self.sync_service is not None:
+                            health_obj.update(self.sync_service.health_fields())
                         h_body = json.dumps(
-                            {"status": "ok", "version": self.app_version, **self.telemetry.health_fields()},
+                            health_obj,
                             ensure_ascii=False,
                             separators=(",", ":"),
                         ).encode("utf-8")
@@ -804,6 +839,85 @@ class AsyncHttpServer:
         writer.write(ERR_404_KA if keep_alive else ERR_404_CLOSE)
         await writer.drain()
 
+    async def _handle_sync(
+        self,
+        writer: asyncio.StreamWriter,
+        method: str,
+        clean_path: str,
+        body_bytes: bytes,
+        origin_header: str,
+        host_header: str,
+        xff: str,
+        x_real_ip: str,
+        peer_ip: str,
+        keep_alive: bool,
+    ) -> None:
+        origins_raw = os.environ.get("TELEMETRY_ALLOWED_ORIGINS", "https://my.buugoo.com")
+        allowed_origins = (
+            self.telemetry.cfg.allowed_origins
+            if self.telemetry is not None
+            else tuple(o.strip().rstrip("/") for o in origins_raw.split(",") if o.strip())
+        )
+        if origin_header and not is_origin_allowed_for_host(
+            origin_header, host_header, allowed_origins
+        ):
+            writer.write(ERR_403_KA if keep_alive else ERR_403_CLOSE)
+            await writer.drain()
+            return
+
+        cors = ""
+        if origin_header:
+            cors = (
+                f"Access-Control-Allow-Origin: {origin_header}\r\n"
+                "Access-Control-Allow-Methods: POST, OPTIONS\r\n"
+                "Access-Control-Allow-Headers: Content-Type\r\n"
+                "Access-Control-Max-Age: 86400\r\n"
+                "Vary: Origin\r\n"
+            )
+
+        if method == "OPTIONS":
+            writer.write(build_preflight_response(keep_alive, cors))
+            await writer.drain()
+            return
+
+        if method != "POST":
+            writer.write(ERR_405_KA if keep_alive else ERR_405_CLOSE)
+            await writer.drain()
+            return
+
+        if self.sync_service is None:
+            writer.write(ERR_503_KA if keep_alive else ERR_503_CLOSE)
+            await writer.drain()
+            return
+
+        client_ip = self._client_ip(xff, x_real_ip, peer_ip)
+        if clean_path == "/api/sync/upload":
+            status_code, data = await self.sync_service.upload(body_bytes, client_ip)
+        elif clean_path == "/api/sync/download":
+            status_code, data = await self.sync_service.download(body_bytes, client_ip)
+        else:
+            writer.write(ERR_404_KA if keep_alive else ERR_404_CLOSE)
+            await writer.drain()
+            return
+
+        status_map = {
+            200: "200 OK",
+            201: "201 Created",
+            400: "400 Bad Request",
+            404: "404 Not Found",
+            413: "413 Payload Too Large",
+            429: "429 Too Many Requests",
+            500: "500 Internal Server Error",
+            503: "503 Service Unavailable",
+        }
+        status_line = status_map.get(status_code, f"{status_code} Error")
+        extra_headers = cors
+        if "retryAfterSec" in data and status_code in (429, 503):
+            extra_headers += f"Retry-After: {int(data['retryAfterSec'])}\r\n"
+        res_b = json.dumps(data, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        writer.write(build_json_response(status_line, res_b, keep_alive, extra_headers))
+        await writer.drain()
+
     async def _handle_setup_api(
         self,
         writer: asyncio.StreamWriter,
@@ -908,6 +1022,8 @@ class AsyncHttpServer:
                 svc = TelemetryService(cfg, catalog)
                 await svc.start()
                 self.telemetry = svc
+                if self.sync_service is not None and svc.redis is not None:
+                    self.sync_service.attach_redis(svc.redis)
                 self.setup_locked = True
 
                 workers = max(1, min(16, int(params.get("workers") or 4)))
@@ -1057,11 +1173,28 @@ async def run_worker(
     if telemetry is not None:
         await telemetry.start()
 
+    sync_redis = telemetry.redis if telemetry is not None else None
+    own_sync_redis: AsyncRedisPool | None = None
+    if sync_redis is None:
+        r_host = os.environ.get("REDIS_HOST", "").strip()
+        if r_host:
+            own_sync_redis = AsyncRedisPool(
+                host=r_host,
+                port=int(os.environ.get("REDIS_PORT", "6379") or 6379),
+                password=os.environ.get("REDIS_PASSWORD", ""),
+                db=int(os.environ.get("REDIS_DB", "0") or 0),
+            )
+            sync_redis = own_sync_redis
+
+    sync_service = SyncService(SyncConfig.from_env(), redis=sync_redis)
+    await sync_service.start()
+
     http_server = AsyncHttpServer(
         assets,
         health_entry,
         access_log=args.access_log,
         telemetry=telemetry,
+        sync_service=sync_service,
         app_version=app_version,
         env_path=env_path,
         serve_dir=serve_dir,
@@ -1105,6 +1238,9 @@ async def run_worker(
     finally:
         server.close()
         await server.wait_closed()
+        await sync_service.stop()
+        if own_sync_redis is not None:
+            await own_sync_redis.close()
         if http_server.telemetry is not None:
             await http_server.telemetry.stop()
     return 0

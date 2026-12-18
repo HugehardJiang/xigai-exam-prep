@@ -1,4 +1,4 @@
-import { Compass, Download, FileUp, RotateCcw, Save } from 'lucide-react';
+import { Cloud, Compass, Download, FileUp, RotateCcw, Save } from 'lucide-react';
 import React, { useId, useState } from 'react';
 import { FOCUS_RING } from '../lib/motion';
 import { cn } from '../lib/utils';
@@ -45,6 +45,7 @@ interface BackupModalProps {
   onImportNotesJson: (sections: Record<string, SectionNote>) => void;
   onResetCustomNotes: () => void;
   onResetAllProgress: () => void;
+  onOpenCloudSync?: () => void;
   onRestartOnboarding?: () => void;
   onNotify: (msg: string) => void;
 }
@@ -90,6 +91,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
   onImportNotesJson,
   onResetCustomNotes,
   onResetAllProgress,
+  onOpenCloudSync,
   onRestartOnboarding,
   onNotify,
 }) => {
@@ -246,6 +248,31 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
 
       {tab === 'backup' ? (
         <div className="space-y-4">
+          {onOpenCloudSync && (
+            <Card radius="2xl" surface="subtle">
+              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6">
+                <div className="min-w-0 flex-1 space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
+                      跨设备云端同步
+                    </span>
+                    <Badge variant="outline" size="sm">
+                      60秒阅后即焚
+                    </Badge>
+                  </div>
+                  <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    用 6 位随机同步码在手机 / 平板 / 电脑间互传进度，接收成功或 1
+                    分钟到期后云端永久删除。
+                  </p>
+                </div>
+                <Button size="sm" onClick={onOpenCloudSync} className="shrink-0 gap-1.5">
+                  <Cloud aria-hidden="true" className="size-3.5" />
+                  <span>打开云端同步</span>
+                </Button>
+              </CardContent>
+            </Card>
+          )}
+
           {/* JSON Export / Import Card */}
           <Card radius="2xl" surface="subtle">
             <CardHeader className="pb-3">

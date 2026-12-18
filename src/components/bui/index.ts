@@ -29,3 +29,8 @@ export { SmoothTabs, type SmoothTabItem, type SmoothTabsProps } from './SmoothTa
 export { Spoiler, type SpoilerProps } from './Spoiler';
 export { StatusPill, type StatusPillProps, type StatusPillTone } from './StatusPill';
 export { SwitchPill, ThemeSwitch, type SwitchPillProps, type ThemeSwitchProps } from './SwitchPill';
+export {
+  VerificationCodeInput,
+  type VerificationCodeInputProps,
+  type VerificationVerifyResult,
+} from './VerificationCodeInput';

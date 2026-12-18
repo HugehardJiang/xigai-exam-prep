@@ -81,6 +81,7 @@ import {
 } from './utils/storage';
 import { decryptVaultWithPasscode, decryptVaultWithRawKey } from './utils/vaultCrypto';
 import { BackupModal } from './components/BackupModal';
+import { CloudSyncModal } from './components/CloudSyncModal';
 import { BuugooLogo, Drawer, StatusPill } from './components/bui';
 import { ConfettiBurst } from './components/ConfettiBurst';
 import { HeaderToolsPopover, LeftFocusDock } from './components/FocusToolsDock';
@@ -252,6 +253,7 @@ export default function App() {
   } | null>(null);
   const [vaultData, setVaultData] = useState<VaultPayload | null>(null);
   const [vaultModalOpen, setVaultModalOpen] = useState(false);
+  const [cloudSyncModalOpen, setCloudSyncModalOpen] = useState(false);
 
   useEffect(() => {
     if (!VAULT_ENABLED) return;
@@ -1086,14 +1088,30 @@ export default function App() {
       const { payload, rawKeyB64 } = await decryptVaultWithPasscode(vaultEnvelope, passcode);
       saveVaultKey(rawKeyB64);
       setVaultData(payload);
-      setVaultModalOpen(false);
       setSearchDrill(null);
       setActiveTab('vault');
       playMilestoneSound(soundEnabled);
       notify('私密冲刺资料已解锁');
+      window.setTimeout(() => {
+        setVaultModalOpen(false);
+      }, 520);
     },
     [soundEnabled, notify],
   );
+
+  const handleOpenCloudSync = useCallback(() => {
+    setBackupModalOpen(false);
+    setCloudSyncModalOpen(true);
+  }, []);
+
+  const handleCloseCloudSync = useCallback(() => {
+    setCloudSyncModalOpen(false);
+  }, []);
+
+  const handleBackFromCloudSync = useCallback(() => {
+    setCloudSyncModalOpen(false);
+    setBackupModalOpen(true);
+  }, []);
 
   const handleLockVault = useCallback(() => {
     clearVaultKey();
@@ -1390,7 +1408,20 @@ export default function App() {
           onImportNotesJson={handleImportNotesJson}
           onResetCustomNotes={handleResetCustomNotes}
           onResetAllProgress={handleResetAllProgress}
+          onOpenCloudSync={handleOpenCloudSync}
           onRestartOnboarding={handleRestartOnboarding}
+          onNotify={notify}
+        />
+
+        <CloudSyncModal
+          open={cloudSyncModalOpen}
+          records={records}
+          examHistory={examHistory}
+          customNotesMap={customNotes}
+          examDate={examDate}
+          onClose={handleCloseCloudSync}
+          onBackToSettings={handleBackFromCloudSync}
+          onRestoreBackup={handleRestoreBackup}
           onNotify={notify}
         />
 

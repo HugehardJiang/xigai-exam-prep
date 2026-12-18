@@ -742,6 +742,7 @@ deploy_release() {
   fi
   chmod 755 "${release_dir}/deploy/serve.py"
   [[ -f "${release_dir}/deploy/telemetry_engine.py" ]] && chmod 755 "${release_dir}/deploy/telemetry_engine.py"
+  [[ -f "${release_dir}/deploy/sync_engine.py" ]] && chmod 755 "${release_dir}/deploy/sync_engine.py"
   [[ -f "${release_dir}/deploy/install.sh" ]] && chmod 755 "${release_dir}/deploy/install.sh"
   if [[ -f "${release_dir}/deploy/telemetry.env.example" ]]; then
     cp -f "${release_dir}/deploy/telemetry.env.example" "${INSTALL_DIR}/telemetry.env.example"
