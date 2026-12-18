@@ -1,14 +1,17 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import {
   EBBINGHAUS_INTERVALS_MS,
+  WRONG_BOOK_SPACED_GAP_MS,
   applyAnswerRecord,
   buildBackupPayload,
   getLocalDateKey,
+  getWrongBookCooldownRemainingMs,
   isDueForEbbinghaus,
   loadFontScale,
   loadOnboardingSeen,
   loadRecords,
   loadScratchpad,
+  loadWrongBookMode,
   loadZenMode,
   onStorageError,
   recordDailyActivity,
@@ -16,6 +19,7 @@ import {
   saveOnboardingSeen,
   saveRecords,
   saveScratchpad,
+  saveWrongBookMode,
   saveZenMode,
   toggleBookmarkRecord,
   validateAndParseBackup,
@@ -65,23 +69,86 @@ describe('storage domain logic', () => {
     });
   });
 
-  it('adds wrong answer to wrongBook and graduates after 2 consecutive correct answers', () => {
+  it('enforces 30m spaced gate for automatic graduation while preserving mastered archive & manual mode', () => {
     const t0 = 1_700_000_000_000;
-    const wrongOutcome = applyAnswerRecord({}, 'q1', false, 12, t0);
+    const wrongOutcome = applyAnswerRecord({}, 'q1', false, 12, t0, 'spaced');
     expect(wrongOutcome.addedToWrongBook).toBe(true);
     expect(wrongOutcome.record.inWrongBook).toBe(true);
     expect(wrongOutcome.record.ebbinghausStage).toBe(0);
     expect(wrongOutcome.record.nextReviewAt).toBe(t0 + EBBINGHAUS_INTERVALS_MS[0]);
 
-    const firstRight = applyAnswerRecord(wrongOutcome.nextRecords, 'q1', true, 8, t0 + 10_000);
+    // 1st correct right after error
+    const firstRight = applyAnswerRecord(
+      wrongOutcome.nextRecords,
+      'q1',
+      true,
+      8,
+      t0 + 10_000,
+      'spaced',
+    );
     expect(firstRight.removedFromWrongBook).toBe(false);
+    expect(firstRight.awaitingSpacedConfirm).toBe(false);
     expect(firstRight.record.inWrongBook).toBe(true);
     expect(firstRight.record.consecutiveCorrect).toBe(1);
+    expect(firstRight.record.lastCorrectAt).toBe(t0 + 10_000);
+    expect(getWrongBookCooldownRemainingMs(firstRight.record, t0 + 10_000)).toBe(
+      WRONG_BOOK_SPACED_GAP_MS,
+    );
 
-    const secondRight = applyAnswerRecord(firstRight.nextRecords, 'q1', true, 6, t0 + 20_000);
-    expect(secondRight.removedFromWrongBook).toBe(true);
-    expect(secondRight.record.inWrongBook).toBe(false);
-    expect(secondRight.record.consecutiveCorrect).toBe(2);
+    // 2nd correct 10s later (< 30 min): stays in active wrongBook & preserves first anchor
+    const shortTermRight = applyAnswerRecord(
+      firstRight.nextRecords,
+      'q1',
+      true,
+      6,
+      t0 + 20_000,
+      'spaced',
+    );
+    expect(shortTermRight.removedFromWrongBook).toBe(false);
+    expect(shortTermRight.awaitingSpacedConfirm).toBe(true);
+    expect(shortTermRight.spacedRemainingMin).toBe(30);
+    expect(shortTermRight.record.inWrongBook).toBe(true);
+    expect(shortTermRight.record.lastCorrectAt).toBe(t0 + 10_000);
+
+    // 3rd correct >= 30 min after first anchor: graduates to mastered archive while keeping wrongCount
+    const spacedRight = applyAnswerRecord(
+      shortTermRight.nextRecords,
+      'q1',
+      true,
+      5,
+      t0 + 10_000 + WRONG_BOOK_SPACED_GAP_MS,
+      'spaced',
+    );
+    expect(spacedRight.removedFromWrongBook).toBe(true);
+    expect(spacedRight.awaitingSpacedConfirm).toBe(false);
+    expect(spacedRight.record.inWrongBook).toBe(false);
+    expect(spacedRight.record.wrongCount).toBe(1);
+
+    // Relapse on a previously mastered question brings it back to active wrongBook
+    const relapse = applyAnswerRecord(
+      spacedRight.nextRecords,
+      'q1',
+      false,
+      7,
+      t0 + 20_000 + WRONG_BOOK_SPACED_GAP_MS,
+      'spaced',
+    );
+    expect(relapse.record.inWrongBook).toBe(true);
+    expect(relapse.record.wrongCount).toBe(2);
+    expect(relapse.record.consecutiveCorrect).toBe(0);
+    expect(relapse.record.lastCorrectAt).toBeNull();
+
+    // Manual mode never auto-graduates regardless of elapsed time or streak
+    const m1 = applyAnswerRecord(relapse.nextRecords, 'q1', true, 5, t0 + 3_000_000, 'manual');
+    const m2 = applyAnswerRecord(m1.nextRecords, 'q1', true, 5, t0 + 9_000_000, 'manual');
+    const m3 = applyAnswerRecord(m2.nextRecords, 'q1', true, 5, t0 + 15_000_000, 'manual');
+    expect(m3.removedFromWrongBook).toBe(false);
+    expect(m3.record.inWrongBook).toBe(true);
+    expect(m3.record.consecutiveCorrect).toBe(3);
+
+    expect(loadWrongBookMode()).toBe('spaced');
+    saveWrongBookMode('manual');
+    expect(loadWrongBookMode()).toBe('manual');
   });
 
   it('toggles bookmark state for new and existing records', () => {

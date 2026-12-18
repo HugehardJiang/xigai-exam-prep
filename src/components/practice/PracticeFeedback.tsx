@@ -30,6 +30,8 @@ export interface GradedState {
   isCorrect: boolean;
   durationSec: number;
   removedFromWrongBook?: boolean;
+  awaitingSpacedConfirm?: boolean;
+  spacedRemainingMin?: number;
 }
 
 interface PracticeFeedbackProps {
@@ -202,7 +204,14 @@ export const PracticeFeedback: React.FC<PracticeFeedbackProps> = ({
 
         {graded.removedFromWrongBook && (
           <p className="font-semibold text-emerald-700 dark:text-emerald-300">
-            连续答对 2 次，本题已自动移出错题本。
+            跨时段巩固通过，本题已转入「已掌握（历史错题）」，随时可回看复盘。
+          </p>
+        )}
+
+        {graded.awaitingSpacedConfirm && (
+          <p className="font-medium text-amber-700 dark:text-amber-300">
+            短期已记住！为避免瞬时印象，{graded.spacedRemainingMin ?? 30} 分钟后再答对 1
+            次将自动转入「已掌握」（也可在错题本手动标记）。
           </p>
         )}
 

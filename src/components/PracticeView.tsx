@@ -52,7 +52,12 @@ interface PracticeViewProps {
     isCorrect: boolean,
     durationSec: number,
     comboAfterAnswer?: number,
-  ) => { removedFromWrongBook: boolean; record: QuestionRecord };
+  ) => {
+    removedFromWrongBook: boolean;
+    awaitingSpacedConfirm?: boolean;
+    spacedRemainingMin?: number;
+    record: QuestionRecord;
+  };
   onToggleBookmark: (questionId: string) => void;
   onExit?: () => void;
 }
@@ -287,6 +292,8 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
           isCorrect: correct,
           durationSec: spentSec,
           removedFromWrongBook: outcome.removedFromWrongBook,
+          awaitingSpacedConfirm: outcome.awaitingSpacedConfirm,
+          spacedRemainingMin: outcome.spacedRemainingMin,
         },
       }));
     },
@@ -347,6 +354,8 @@ const PracticeSession: React.FC<PracticeViewProps> = ({
         isCorrect: result.isCorrect,
         durationSec: spentSec,
         removedFromWrongBook: outcome.removedFromWrongBook,
+        awaitingSpacedConfirm: outcome.awaitingSpacedConfirm,
+        spacedRemainingMin: outcome.spacedRemainingMin,
       },
     }));
   }, [

@@ -147,7 +147,12 @@ interface StudyModuleProps {
     isCorrect: boolean,
     durationSec: number,
     comboAfterAnswer?: number,
-  ) => { removedFromWrongBook: boolean; record: QuestionRecord };
+  ) => {
+    removedFromWrongBook: boolean;
+    awaitingSpacedConfirm?: boolean;
+    spacedRemainingMin?: number;
+    record: QuestionRecord;
+  };
   onTelemetryAnswer?: (meta: TelemetryAnswerMeta) => void;
   onVoteQuestion?: (questionId: string, vote: QuestionVote | 'none', graded: GradedState) => void;
   onToggleBookmark: (questionId: string) => void;

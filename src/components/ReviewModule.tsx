@@ -4,10 +4,10 @@ import {
   Brain,
   CheckCircle2,
   Flame,
+  History,
   Play,
   RotateCcw,
   Shuffle,
-  Trash2,
 } from 'lucide-react';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FOCUS_RING, enterStyle } from '../lib/motion';
@@ -21,10 +21,11 @@ import type {
   QuestionVote,
   SectionNote,
   TelemetryAnswerMeta,
+  WrongBookMode,
 } from '../types';
 import { shuffleArray } from '../utils/examGenerator';
 import { computeWeakSections } from '../utils/questionUtils';
-import { isDueForEbbinghaus } from '../utils/storage';
+import { getWrongBookCooldownRemainingMs, isDueForEbbinghaus } from '../utils/storage';
 import type { GradedState } from './practice/PracticeFeedback';
 import { PracticeView } from './PracticeView';
 import { Badge, Button, Card, EmptyState, HoldButton, SmoothTabs } from './bui';
@@ -38,6 +39,8 @@ interface ReviewModuleProps {
   questionVotes?: Record<string, QuestionVote>;
   telemetryEnabled?: boolean;
   records: Record<string, QuestionRecord>;
+  wrongBookMode: WrongBookMode;
+  onChangeWrongBookMode: (mode: WrongBookMode) => void;
   soundEnabled: boolean;
   autoAdvance: boolean;
   onToggleAutoAdvance: () => void;
@@ -47,15 +50,22 @@ interface ReviewModuleProps {
     isCorrect: boolean,
     durationSec: number,
     comboAfterAnswer?: number,
-  ) => { removedFromWrongBook: boolean; record: QuestionRecord };
+  ) => {
+    removedFromWrongBook: boolean;
+    awaitingSpacedConfirm?: boolean;
+    spacedRemainingMin?: number;
+    record: QuestionRecord;
+  };
   onTelemetryAnswer?: (meta: TelemetryAnswerMeta) => void;
   onVoteQuestion?: (questionId: string, vote: QuestionVote | 'none', graded: GradedState) => void;
   onToggleBookmark: (questionId: string) => void;
   onRemoveFromWrongBook: (questionId: string) => void;
+  onReturnToWrongBook: (questionId: string) => void;
   onDrillActiveChange?: (active: boolean) => void;
 }
 
 type ReviewSubTab = 'wrong' | 'special' | 'bookmarks';
+type WrongBookView = 'active' | 'mastered';
 type MultiScope = 'all' | '5opts' | string;
 
 export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
@@ -68,6 +78,8 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     questionVotes,
     telemetryEnabled = true,
     records,
+    wrongBookMode,
+    onChangeWrongBookMode,
     soundEnabled,
     autoAdvance,
     onToggleAutoAdvance,
@@ -77,9 +89,11 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     onVoteQuestion,
     onToggleBookmark,
     onRemoveFromWrongBook,
+    onReturnToWrongBook,
     onDrillActiveChange,
   }) => {
     const [subTab, setSubTab] = useState<ReviewSubTab>('wrong');
+    const [wrongView, setWrongView] = useState<WrongBookView>('active');
     const [chapterFilter, setChapterFilter] = useState<string>('all');
     const [multiScope, setMultiScope] = useState<MultiScope>('all');
 
@@ -103,6 +117,38 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
           return true;
         })
         .sort((a, b) => (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0));
+    }, [questions, records, chapterFilter]);
+
+    const masteredWrongQuestions = useMemo(() => {
+      return questions
+        .filter((q) => {
+          const rec = records[q.id];
+          if (!rec || rec.wrongCount <= 0 || rec.inWrongBook) return false;
+          if (chapterFilter !== 'all' && q.chapterId !== chapterFilter) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          const wa = records[a.id]?.wrongCount ?? 0;
+          const wb = records[b.id]?.wrongCount ?? 0;
+          if (wb !== wa) return wb - wa;
+          return (records[b.id]?.lastWrongAt ?? 0) - (records[a.id]?.lastWrongAt ?? 0);
+        });
+    }, [questions, records, chapterFilter]);
+
+    const allHistoricalWrongQuestions = useMemo(() => {
+      return questions
+        .filter((q) => {
+          const rec = records[q.id];
+          if (!rec || rec.wrongCount <= 0) return false;
+          if (chapterFilter !== 'all' && q.chapterId !== chapterFilter) return false;
+          return true;
+        })
+        .sort((a, b) => {
+          const actA = records[a.id]?.inWrongBook ? 1 : 0;
+          const actB = records[b.id]?.inWrongBook ? 1 : 0;
+          if (actB !== actA) return actB - actA;
+          return (records[b.id]?.wrongCount ?? 0) - (records[a.id]?.wrongCount ?? 0);
+        });
     }, [questions, records, chapterFilter]);
 
     const redListQuestions = useMemo(
@@ -348,93 +394,369 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                   </Card>
                 )}
 
-                {/* Filter & Action Toolbar Card */}
-                <Card
-                  radius="2xl"
-                  className="bui-enter flex flex-wrap items-center justify-between gap-3 p-4"
-                  style={enterStyle(2)}
-                >
-                  <select
-                    aria-label="按章节筛选错题"
-                    value={chapterFilter}
-                    onChange={(e) => setChapterFilter(e.target.value)}
-                    className={cn(
-                      'h-8 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100',
-                      FOCUS_RING,
-                    )}
-                  >
-                    <option value="all">全部章节</option>
-                    {chapters.map((ch) => (
-                      <option key={ch.id} value={ch.id}>
-                        {ch.title} {ch.index > 0 ? ch.subtitle : ''}
-                      </option>
-                    ))}
-                  </select>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    {dueEbbinghaus.length > 0 && (
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() =>
-                          setDrillSession({
-                            title: '艾宾浩斯到期复习',
-                            wrongBookMode: true,
-                            source: 'ebbinghaus',
-                            questions: shuffleArray(dueEbbinghaus),
-                          })
-                        }
+                {/* Filter, Tier Switch & Action Toolbar Card */}
+                <Card radius="2xl" className="bui-enter space-y-3 p-4" style={enterStyle(2)}>
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div
+                      role="tablist"
+                      aria-label="错题分类切换"
+                      className="inline-flex rounded-xl border border-zinc-200 bg-zinc-100/80 p-1 dark:border-zinc-800 dark:bg-zinc-900/80"
+                    >
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={wrongView === 'active'}
+                        onClick={() => setWrongView('active')}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors duration-150',
+                          wrongView === 'active'
+                            ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-950 dark:text-zinc-50'
+                            : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
+                          FOCUS_RING,
+                        )}
                       >
-                        <Brain aria-hidden="true" className="size-3.5" />
-                        <span>艾宾浩斯到期复习</span>
-                        <Badge variant="danger" size="sm">
-                          {dueEbbinghaus.length}
-                        </Badge>
-                      </Button>
-                    )}
+                        <span>待攻克</span>
+                        <span className="bui-mono rounded-full bg-zinc-100 px-1.5 py-0.2 text-[10px] font-semibold text-zinc-700 tabular-nums dark:bg-zinc-800 dark:text-zinc-300">
+                          {wrongQuestions.length}
+                        </span>
+                      </button>
+                      <button
+                        type="button"
+                        role="tab"
+                        aria-selected={wrongView === 'mastered'}
+                        onClick={() => setWrongView('mastered')}
+                        className={cn(
+                          'inline-flex items-center gap-1.5 rounded-lg px-3 py-1 text-xs font-medium transition-colors duration-150',
+                          wrongView === 'mastered'
+                            ? 'bg-white text-zinc-950 shadow-xs dark:bg-zinc-950 dark:text-zinc-50'
+                            : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
+                          FOCUS_RING,
+                        )}
+                      >
+                        <span>已掌握 · 曾错</span>
+                        <span className="bui-mono rounded-full bg-emerald-50 px-1.5 py-0.2 text-[10px] font-semibold text-emerald-700 tabular-nums dark:bg-emerald-500/15 dark:text-emerald-300">
+                          {masteredWrongQuestions.length}
+                        </span>
+                      </button>
+                    </div>
 
-                    <Button
-                      size="sm"
-                      disabled={wrongQuestions.length === 0}
-                      onClick={() =>
-                        setDrillSession({
-                          title: '错题重刷（连对 2 次自动移出）',
-                          wrongBookMode: true,
-                          source: 'wrong_book',
-                          questions: [...wrongQuestions],
-                        })
-                      }
-                    >
-                      <Play aria-hidden="true" className="size-3.5 fill-current" />
-                      <span>重刷全部错题 ({wrongQuestions.length})</span>
-                    </Button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-medium text-zinc-500 dark:text-zinc-400">
+                        归档方式
+                      </span>
+                      <div
+                        role="group"
+                        aria-label="错题归档方式"
+                        className="inline-flex rounded-lg border border-zinc-200 bg-zinc-50 p-0.5 dark:border-zinc-800 dark:bg-zinc-900"
+                      >
+                        <button
+                          type="button"
+                          aria-pressed={wrongBookMode === 'spaced'}
+                          onClick={() => onChangeWrongBookMode('spaced')}
+                          className={cn(
+                            'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150',
+                            wrongBookMode === 'spaced'
+                              ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                              : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
+                            FOCUS_RING,
+                          )}
+                        >
+                          自动归档
+                        </button>
+                        <button
+                          type="button"
+                          aria-pressed={wrongBookMode === 'manual'}
+                          onClick={() => onChangeWrongBookMode('manual')}
+                          className={cn(
+                            'rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors duration-150',
+                            wrongBookMode === 'manual'
+                              ? 'bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900'
+                              : 'text-zinc-600 hover:text-zinc-950 dark:text-zinc-400 dark:hover:text-zinc-100',
+                            FOCUS_RING,
+                          )}
+                        >
+                          手动掌握
+                        </button>
+                      </div>
+                    </div>
+                  </div>
 
-                    <HoldButton
-                      variant="danger"
-                      holdDuration={1000}
-                      holdingLabel="继续按住清空…"
-                      completeLabel="已清空"
-                      disabled={wrongQuestions.length === 0}
-                      onHoldComplete={handleClearWrongBook}
-                      className="h-8 min-w-32 px-3 text-xs"
+                  <p className="text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+                    {wrongBookMode === 'spaced'
+                      ? '自动归档：做错过的问题永不删除；跨 30 分钟连对 2 次将转入「已掌握」，考前可随时全量复盘。'
+                      : '手动掌握：已进入「待攻克」的错题绝不自动转出，需由你手动点击「标为已掌握」归档。'}
+                  </p>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2.5 border-t border-zinc-200/70 pt-3 dark:border-zinc-800/80">
+                    <select
+                      aria-label="按章节筛选错题"
+                      value={chapterFilter}
+                      onChange={(e) => setChapterFilter(e.target.value)}
+                      className={cn(
+                        'h-8 rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100',
+                        FOCUS_RING,
+                      )}
                     >
-                      长按清空错题
-                    </HoldButton>
+                      <option value="all">全部章节</option>
+                      {chapters.map((ch) => (
+                        <option key={ch.id} value={ch.id}>
+                          {ch.title} {ch.index > 0 ? ch.subtitle : ''}
+                        </option>
+                      ))}
+                    </select>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {dueEbbinghaus.length > 0 && (
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() =>
+                            setDrillSession({
+                              title: '艾宾浩斯到期复习',
+                              wrongBookMode: true,
+                              source: 'ebbinghaus',
+                              questions: shuffleArray(dueEbbinghaus),
+                            })
+                          }
+                        >
+                          <Brain aria-hidden="true" className="size-3.5" />
+                          <span>艾宾浩斯到期复习</span>
+                          <Badge variant="danger" size="sm">
+                            {dueEbbinghaus.length}
+                          </Badge>
+                        </Button>
+                      )}
+
+                      {wrongView === 'active' ? (
+                        <>
+                          <Button
+                            size="sm"
+                            disabled={wrongQuestions.length === 0}
+                            onClick={() =>
+                              setDrillSession({
+                                title:
+                                  wrongBookMode === 'spaced'
+                                    ? '待攻克错题重刷（跨 30 分钟连对 2 次归档）'
+                                    : '待攻克错题重刷（手动掌握模式）',
+                                wrongBookMode: true,
+                                source: 'wrong_book',
+                                questions: [...wrongQuestions],
+                              })
+                            }
+                          >
+                            <Play aria-hidden="true" className="size-3.5 fill-current" />
+                            <span>重刷待攻克 ({wrongQuestions.length})</span>
+                          </Button>
+
+                          {masteredWrongQuestions.length > 0 && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                setDrillSession({
+                                  title: '全部历史错题大复盘（含已掌握）',
+                                  wrongBookMode: true,
+                                  source: 'wrong_book',
+                                  questions: [...allHistoricalWrongQuestions],
+                                })
+                              }
+                            >
+                              <History aria-hidden="true" className="size-3.5" />
+                              <span>复盘全部历史 ({allHistoricalWrongQuestions.length})</span>
+                            </Button>
+                          )}
+
+                          {wrongQuestions.length > 0 && (
+                            <HoldButton
+                              variant="neutral"
+                              holdDuration={1000}
+                              holdingLabel="继续按住归档…"
+                              completeLabel="已转入已掌握"
+                              onHoldComplete={handleClearWrongBook}
+                              className="h-8 min-w-32 px-3 text-xs"
+                            >
+                              全部标为已掌握
+                            </HoldButton>
+                          )}
+                        </>
+                      ) : (
+                        <>
+                          <Button
+                            size="sm"
+                            disabled={masteredWrongQuestions.length === 0}
+                            onClick={() =>
+                              setDrillSession({
+                                title: '已掌握历史错题复盘',
+                                wrongBookMode: true,
+                                source: 'wrong_book',
+                                questions: [...masteredWrongQuestions],
+                              })
+                            }
+                          >
+                            <Play aria-hidden="true" className="size-3.5 fill-current" />
+                            <span>复盘已掌握错题 ({masteredWrongQuestions.length})</span>
+                          </Button>
+
+                          {wrongQuestions.length > 0 && (
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              onClick={() =>
+                                setDrillSession({
+                                  title: '全部历史错题大复盘（待攻克 + 已掌握）',
+                                  wrongBookMode: true,
+                                  source: 'wrong_book',
+                                  questions: [...allHistoricalWrongQuestions],
+                                })
+                              }
+                            >
+                              <History aria-hidden="true" className="size-3.5" />
+                              <span>复盘全部历史 ({allHistoricalWrongQuestions.length})</span>
+                            </Button>
+                          )}
+                        </>
+                      )}
+                    </div>
                   </div>
                 </Card>
 
                 {/* Wrong Questions List or EmptyState */}
-                {wrongQuestions.length === 0 ? (
+                {wrongView === 'active' ? (
+                  wrongQuestions.length === 0 ? (
+                    masteredWrongQuestions.length > 0 ? (
+                      <EmptyState
+                        icon={CheckCircle2}
+                        title="当前待攻克已全部拿下"
+                        description="你曾做错的题目都安全保存在「已掌握 · 曾错」档案中，考前随时可以一键全量复盘。"
+                        action={
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => setWrongView('mastered')}
+                          >
+                            <History aria-hidden="true" className="size-3.5" />
+                            <span>查看已掌握历史错题 ({masteredWrongQuestions.length})</span>
+                          </Button>
+                        }
+                      />
+                    ) : (
+                      <EmptyState
+                        icon={CheckCircle2}
+                        title="云淡风轻，暂无错题"
+                        description="做错的题目会自动收入「待攻克」，跨时段巩固后转入「已掌握」永久保留，绝不丢失。"
+                      />
+                    )
+                  ) : (
+                    <div className="space-y-2.5">
+                      {wrongQuestions.map((q) => {
+                        const rec = records[q.id]!;
+                        const isRedList = rec.wrongCount >= 2;
+                        const cooldownMs = getWrongBookCooldownRemainingMs(rec, nowTs);
+                        const cooldownMin = Math.max(1, Math.ceil(cooldownMs / 60000));
+                        return (
+                          <Card
+                            key={q.id}
+                            radius="xl"
+                            className="bui-cv-auto flex items-start justify-between gap-3 p-4"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                                <Badge variant="subtle" size="sm">
+                                  {q.type === 'judge'
+                                    ? '判断'
+                                    : q.type === 'single'
+                                      ? '单选'
+                                      : '多选'}
+                                </Badge>
+                                <Badge variant="outline" size="sm">
+                                  {q.bankName}
+                                </Badge>
+                                <Badge variant={isRedList ? 'danger' : 'warning'} size="sm">
+                                  {isRedList && (
+                                    <Flame aria-hidden="true" className="size-2.5 fill-current" />
+                                  )}
+                                  <span>
+                                    {isRedList ? '红榜 · ' : ''}错 {rec.wrongCount} 次
+                                  </span>
+                                </Badge>
+                                {wrongBookMode === 'manual' ? (
+                                  <Badge variant="subtle" size="sm">
+                                    手动管理
+                                  </Badge>
+                                ) : rec.consecutiveCorrect >= 1 ? (
+                                  cooldownMs > 0 ? (
+                                    <Badge variant="warning" size="sm">
+                                      短期记住 · {cooldownMin} 分钟后再对 1 次归档
+                                    </Badge>
+                                  ) : (
+                                    <Badge variant="success" size="sm">
+                                      再对 1 次转入已掌握
+                                    </Badge>
+                                  )
+                                ) : (
+                                  <Badge variant="outline" size="sm">
+                                    跨 30 分钟连对 2 次归档
+                                  </Badge>
+                                )}
+                              </div>
+
+                              <p className="text-sm leading-relaxed font-medium text-zinc-950 dark:text-zinc-50">
+                                {q.stem}
+                              </p>
+                              <p className="mt-1.5 text-xs font-medium text-emerald-600 tabular-nums dark:text-emerald-400">
+                                参考答案：{q.answerStr}
+                              </p>
+                              {q.explanation && (
+                                <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
+                                  <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                                    解析：
+                                  </span>
+                                  {q.explanation}
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={() =>
+                                  setDrillSession({
+                                    title: '错题重刷',
+                                    wrongBookMode: true,
+                                    source: 'wrong_book',
+                                    questions: [q],
+                                  })
+                                }
+                              >
+                                重刷
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                onClick={() => onRemoveFromWrongBook(q.id)}
+                                aria-label="标为已掌握"
+                                title="标为已掌握（保留在历史错题中）"
+                                className="size-7 text-zinc-400 hover:text-emerald-600 dark:text-zinc-500 dark:hover:text-emerald-400"
+                              >
+                                <CheckCircle2 aria-hidden="true" className="size-3.5" />
+                              </Button>
+                            </div>
+                          </Card>
+                        );
+                      })}
+                    </div>
+                  )
+                ) : masteredWrongQuestions.length === 0 ? (
                   <EmptyState
-                    icon={CheckCircle2}
-                    title="云淡风轻，暂无错题"
-                    description="做错的题目会自动收入此处，连续答对两次即可自动移出。"
+                    icon={History}
+                    title="暂无已掌握的历史错题"
+                    description="在「待攻克」中跨 30 分钟连对 2 次，或点击「标为已掌握」，错题就会沉淀到这里随时备查。"
                   />
                 ) : (
                   <div className="space-y-2.5">
-                    {wrongQuestions.map((q) => {
+                    {masteredWrongQuestions.map((q) => {
                       const rec = records[q.id]!;
-                      const isRedList = rec.wrongCount >= 2;
                       return (
                         <Card
                           key={q.id}
@@ -453,16 +775,11 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                               <Badge variant="outline" size="sm">
                                 {q.bankName}
                               </Badge>
-                              <Badge variant={isRedList ? 'danger' : 'warning'} size="sm">
-                                {isRedList && (
-                                  <Flame aria-hidden="true" className="size-2.5 fill-current" />
-                                )}
-                                <span>
-                                  {isRedList ? '红榜 · ' : ''}错 {rec.wrongCount} 次
-                                </span>
+                              <Badge variant="outline" size="sm">
+                                曾错 {rec.wrongCount} 次
                               </Badge>
                               <Badge variant="success" size="sm">
-                                连对 {rec.consecutiveCorrect}/2 移出
+                                已掌握
                               </Badge>
                             </div>
 
@@ -488,7 +805,7 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                               size="xs"
                               onClick={() =>
                                 setDrillSession({
-                                  title: '错题重刷',
+                                  title: '已掌握错题重刷',
                                   wrongBookMode: true,
                                   source: 'wrong_book',
                                   questions: [q],
@@ -499,13 +816,13 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                             </Button>
                             <Button
                               variant="ghost"
-                              size="icon"
-                              onClick={() => onRemoveFromWrongBook(q.id)}
-                              aria-label="移出错题本"
-                              title="移出错题本"
-                              className="size-7 text-zinc-400 hover:text-rose-600 dark:text-zinc-500 dark:hover:text-rose-400"
+                              size="xs"
+                              onClick={() => onReturnToWrongBook(q.id)}
+                              title="重新放回「待攻克」重点巩固"
+                              className="h-7 gap-1 px-2 text-zinc-500 hover:text-amber-700 dark:text-zinc-400 dark:hover:text-amber-300"
                             >
-                              <Trash2 aria-hidden="true" className="size-3.5" />
+                              <RotateCcw aria-hidden="true" className="size-3" />
+                              <span className="hidden sm:inline">放回待攻克</span>
                             </Button>
                           </div>
                         </Card>

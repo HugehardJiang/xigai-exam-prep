@@ -17,7 +17,7 @@
   - 多套公开题库智能合并去重，保留跨库来源标记；另设「集大成·极速精选库」覆盖全教材全部知识点。
   - 全教材章节知识点挖空背诵 + 刷题错题直达本节关联考点。
   - 单选/判断答对自动连刷、各小节断点续刷、24 秒单题配速提示、`⌘K` / `Ctrl+K` 全局搜题。
-  - 30 分钟全真机考模拟（50 单选 + 10 多选）、最薄弱 Top 3 小节诊断、错题红榜与连续答对 2 次自动移出机制。
+  - 30 分钟全真机考模拟（50 单选 + 10 多选）、最薄弱 Top 3 小节诊断、错题红榜；**双层错题本（「待攻克」+「已掌握 · 曾错」历史档案）**，默认采用 **30 分钟跨时段巩固门槛**（避免瞬时印象误移出）并支持切换「手动掌握」模式，考前可一键全量复盘全部历史错题。
   - **跨设备 6 位云端同步（60 秒阅后即焚）**：在「备份与设置」中生成随机 6 位数字同步码（基于 BUI `VerificationCodeInput`），接收成功或 60 秒到期后服务器立即永久销毁；内置速率限制、弱码过滤、防扫号指数退避锁与全局喷洒熔断保护。
 
 ---
@@ -78,6 +78,20 @@ XIGAI_PORT=17891 docker compose up -d --build
 # 验证健康状态
 curl -fsS http://127.0.0.1:17891/healthz
 ```
+
+---
+
+## 📥 离线包直接下载（v1.2.0）
+
+前往 [GitHub Releases](https://github.com/HugehardJiang/xigai-exam-prep/releases) 获取各平台免依赖离线包，所有产物均附带 `SHA256SUMS.txt`：
+
+| 适用平台 | 发行包文件名 | 使用方式 |
+| :--- | :--- | :--- |
+| **Linux 服务器** | `xigai-exam-prep-linux-server-v1.2.0.tar.gz` | 配合 `deploy/install.sh --local-tarball` 离线部署或直接运行 `deploy/serve.py` |
+| **Windows** | `xigai-exam-prep-windows-v1.2.0.zip` | 解压后双击 `启动软件_Windows.bat` |
+| **macOS** | `xigai-exam-prep-macos-v1.2.0.zip` | 解压后双击 `启动软件_Mac.command` |
+| **全平台单文件** | `xigai-exam-prep-offline-singlefile-v1.2.0.html` | 任意现代浏览器直接打开即可离线刷题 |
+| **校验文件** | `SHA256SUMS.txt` | 执行 `sha256sum -c SHA256SUMS.txt` 校验完整性 |
 
 ---
 

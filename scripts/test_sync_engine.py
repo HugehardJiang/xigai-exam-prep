@@ -165,10 +165,26 @@ class SyncEngineTests(unittest.IsolatedAsyncioTestCase):
                     "ebbinghausStage": 2,
                     "nextReviewAt": None,
                     "lastAttemptAt": 100,
+                    "lastCorrectAt": 100,
                     "lastWrongAt": None,
                     "lastResult": "correct",
                     "evilKey": "should-be-stripped",
-                }
+                },
+                "q2": {
+                    "questionId": "q2",
+                    "attempts": 1,
+                    "correctCount": 0,
+                    "wrongCount": 1,
+                    "consecutiveCorrect": 0,
+                    "inWrongBook": True,
+                    "bookmarked": False,
+                    "ebbinghausStage": 0,
+                    "nextReviewAt": 500,
+                    "lastAttemptAt": 200,
+                    "lastCorrectAt": None,
+                    "lastWrongAt": 200,
+                    "lastResult": "wrong",
+                },
             },
         )
         import gzip
@@ -177,6 +193,8 @@ class SyncEngineTests(unittest.IsolatedAsyncioTestCase):
         clean = json.loads(gzip.decompress(gz).decode("utf-8"))
         self.assertNotIn("injectedScript", clean)
         self.assertNotIn("evilKey", clean["records"]["q1"])
+        self.assertEqual(clean["records"]["q1"]["lastCorrectAt"], 100)
+        self.assertIsNone(clean["records"]["q2"]["lastCorrectAt"])
 
     async def test_unique_codes_and_upload_anti_abuse_limits(self) -> None:
         clock = FakeClock()

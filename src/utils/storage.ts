@@ -6,6 +6,7 @@ import type {
   QuestionVote,
   SectionNote,
   ThemeMode,
+  WrongBookMode,
 } from '../types';
 
 export const STORAGE_KEYS = {
@@ -30,7 +31,10 @@ export const STORAGE_KEYS = {
   ONBOARDING_SEEN: 'xigai_prep_v1_onboarding_seen',
   QUESTION_VOTES: 'xigai_question_votes_v1',
   SKIP_LOW_VALUE: 'xigai_skip_low_value_v1',
+  WRONG_BOOK_MODE: 'xigai_wrong_book_mode_v1',
 } as const;
+
+export const WRONG_BOOK_SPACED_GAP_MS = 30 * 60 * 1000;
 
 export type FontScale = 'normal' | 'large' | 'xlarge';
 
@@ -226,13 +230,32 @@ export interface RecordAnswerOutcome {
   record: QuestionRecord;
   removedFromWrongBook: boolean;
   addedToWrongBook: boolean;
+  awaitingSpacedConfirm: boolean;
+  spacedRemainingMin: number;
+}
+
+/**
+ * Compute remaining cooldown (ms) before a wrong-book item with >=1 consecutive
+ * correct answer can auto-graduate under spaced consolidation mode.
+ */
+export function getWrongBookCooldownRemainingMs(
+  record: QuestionRecord | undefined,
+  now = Date.now(),
+): number {
+  if (!record || !record.inWrongBook || record.consecutiveCorrect < 1) return 0;
+  const anchor = record.lastCorrectAt ?? record.lastAttemptAt;
+  if (!anchor) return 0;
+  return Math.max(0, WRONG_BOOK_SPACED_GAP_MS - (now - anchor));
 }
 
 /**
  * Pure update for recording an answered question:
- * - On wrong: resets consecutiveCorrect to 0, puts into wrong book, resets Ebbinghaus stage to 0 (+5min).
- * - On correct: increments consecutiveCorrect, advances Ebbinghaus stage, and if inWrongBook with
- *   consecutiveCorrect >= 2, automatically graduates it out of the wrong book.
+ * - On wrong: resets consecutiveCorrect to 0, puts into wrong book (active), clears lastCorrectAt,
+ *   and resets Ebbinghaus stage to 0 (+5min).
+ * - On correct: increments consecutiveCorrect, advances Ebbinghaus stage, and if inWrongBook:
+ *   - in 'spaced' mode (default): graduates to mastered archive only when consecutiveCorrect >= 2
+ *     AND >= 30 minutes have elapsed since the consolidation anchor correct answer.
+ *   - in 'manual' mode: stays in active wrong book until explicitly marked mastered by user.
  */
 export function applyAnswerRecord(
   records: Record<string, QuestionRecord>,
@@ -240,6 +263,7 @@ export function applyAnswerRecord(
   isCorrect: boolean,
   durationSec?: number,
   now = Date.now(),
+  wrongBookMode: WrongBookMode = 'spaced',
 ): RecordAnswerOutcome {
   const prev = records[questionId];
   const wasInWrongBook = prev?.inWrongBook ?? false;
@@ -247,6 +271,8 @@ export function applyAnswerRecord(
   let nextRecord: QuestionRecord;
   let removedFromWrongBook = false;
   let addedToWrongBook = false;
+  let awaitingSpacedConfirm = false;
+  let spacedRemainingMin = 0;
 
   if (isCorrect) {
     const nextConsecutive = (prev?.consecutiveCorrect ?? 0) + 1;
@@ -254,10 +280,27 @@ export function applyAnswerRecord(
     const nextStage = prev ? Math.min(prevStage + 1, EBBINGHAUS_INTERVALS_MS.length - 1) : 2; // First-try correct jumps straight to 12h interval
     const nextReviewAt = now + EBBINGHAUS_INTERVALS_MS[nextStage];
 
+    const anchorTs =
+      prev?.lastCorrectAt ?? (prev && prev.consecutiveCorrect > 0 ? prev.lastAttemptAt : null);
+
     let nextInWrongBook = wasInWrongBook;
+    let nextLastCorrectAt: number | null = now;
+
     if (wasInWrongBook && nextConsecutive >= 2) {
-      nextInWrongBook = false;
-      removedFromWrongBook = true;
+      if (wrongBookMode === 'spaced') {
+        const elapsed = anchorTs !== null ? now - anchorTs : WRONG_BOOK_SPACED_GAP_MS;
+        if (elapsed >= WRONG_BOOK_SPACED_GAP_MS) {
+          nextInWrongBook = false;
+          removedFromWrongBook = true;
+        } else {
+          awaitingSpacedConfirm = true;
+          spacedRemainingMin = Math.max(1, Math.ceil((WRONG_BOOK_SPACED_GAP_MS - elapsed) / 60000));
+          // Preserve first-correct anchor so short-term retries don't push the 30-min gate further out
+          nextLastCorrectAt = anchorTs;
+        }
+      }
+    } else if (wasInWrongBook && anchorTs !== null && nextConsecutive > 1) {
+      nextLastCorrectAt = anchorTs;
     }
 
     nextRecord = {
@@ -271,6 +314,7 @@ export function applyAnswerRecord(
       ebbinghausStage: nextStage,
       nextReviewAt,
       lastAttemptAt: now,
+      lastCorrectAt: nextLastCorrectAt,
       lastWrongAt: prev?.lastWrongAt ?? null,
       lastResult: 'correct',
       lastDurationSec: durationSec,
@@ -288,6 +332,7 @@ export function applyAnswerRecord(
       ebbinghausStage: 0,
       nextReviewAt: now + EBBINGHAUS_INTERVALS_MS[0],
       lastAttemptAt: now,
+      lastCorrectAt: null,
       lastWrongAt: now,
       lastResult: 'wrong',
       lastDurationSec: durationSec,
@@ -302,6 +347,8 @@ export function applyAnswerRecord(
     record: nextRecord,
     removedFromWrongBook,
     addedToWrongBook,
+    awaitingSpacedConfirm,
+    spacedRemainingMin,
   };
 }
 
@@ -686,4 +733,18 @@ export function loadSkipLowValue(): boolean {
 
 export function saveSkipLowValue(enabled: boolean): void {
   safeSetString(STORAGE_KEYS.SKIP_LOW_VALUE, enabled ? 'true' : 'false');
+}
+
+export function loadWrongBookMode(): WrongBookMode {
+  try {
+    const val = localStorage.getItem(STORAGE_KEYS.WRONG_BOOK_MODE);
+    if (val === 'spaced' || val === 'manual') return val;
+  } catch {
+    // ignore
+  }
+  return 'spaced';
+}
+
+export function saveWrongBookMode(mode: WrongBookMode): void {
+  safeSetString(STORAGE_KEYS.WRONG_BOOK_MODE, mode);
 }

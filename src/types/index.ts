@@ -4,6 +4,7 @@ export type BankId = string;
 export type AnyBankId = BankId | VaultBankId;
 export type BankFilter = 'all' | BankId;
 export type QuestionType = 'judge' | 'single' | 'multiple';
+export type WrongBookMode = 'spaced' | 'manual';
 
 export interface OptionItem {
   key: string;
@@ -119,6 +120,7 @@ export interface QuestionRecord {
   ebbinghausStage: number; // 0..6
   nextReviewAt: number | null;
   lastAttemptAt: number;
+  lastCorrectAt?: number | null;
   lastWrongAt: number | null;
   lastResult: 'correct' | 'wrong';
   lastDurationSec?: number;

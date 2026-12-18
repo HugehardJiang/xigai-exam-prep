@@ -138,6 +138,9 @@ def _sanitize_question_records(raw_records: Any) -> dict[str, dict[str, Any]]:
             "lastWrongAt": _as_int(last_wrong) if isinstance(last_wrong, (int, float)) and not isinstance(last_wrong, bool) else None,
             "lastResult": last_result,
         }
+        if "lastCorrectAt" in rec:
+            lc = rec.get("lastCorrectAt")
+            sanitized["lastCorrectAt"] = _as_int(lc) if isinstance(lc, (int, float)) and not isinstance(lc, bool) else None
         if isinstance(rec.get("lastDurationSec"), (int, float)) and not isinstance(rec.get("lastDurationSec"), bool):
             sanitized["lastDurationSec"] = _as_float(rec["lastDurationSec"])
         clean[key] = sanitized
