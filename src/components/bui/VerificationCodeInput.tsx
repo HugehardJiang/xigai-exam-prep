@@ -60,10 +60,51 @@ interface DigitSlotProps {
   enterDelay: number | null;
   exitDelay: number;
   pillWidth: number;
+  slotWidth: number;
+  slotHeight: number;
+  gap: number;
+  dividerWidth: number;
 }
 
-function slotRadius(index: number, total: number, isSuccess: boolean): string {
-  if (!isSuccess) return '12px';
+interface SlotMetrics {
+  slotWidth: number;
+  slotHeight: number;
+  gap: number;
+  dividerWidth: number;
+}
+
+function getInitialSlotMetrics(length: number): SlotMetrics {
+  return length > 6
+    ? { slotWidth: 26, slotHeight: 42, gap: 4, dividerWidth: 11 }
+    : { slotWidth: 36, slotHeight: 48, gap: 5, dividerWidth: 14 };
+}
+
+function computeSlotMetrics(boxWidth: number, length: number, dividerIndex: number): SlotMetrics {
+  const usable = Math.max(180, boxWidth - 24);
+  const gap =
+    length > 6 ? (boxWidth < 310 ? 3.5 : boxWidth < 360 ? 4.5 : 6) : boxWidth < 300 ? 4.5 : 6;
+  const dividerWidth =
+    dividerIndex > 0
+      ? length > 6
+        ? boxWidth < 310
+          ? 10
+          : boxWidth < 360
+            ? 13
+            : 16
+        : boxWidth < 300
+          ? 12
+          : 18
+      : 0;
+  const minSlot = length > 6 ? 21 : 28;
+  const maxSlot = length > 6 ? 36 : 44;
+  const nonSlot = (length - 1) * gap + (dividerIndex > 0 ? dividerWidth + gap : 0);
+  const slotWidth = Math.min(maxSlot, Math.max(minSlot, Math.floor((usable - nonSlot) / length)));
+  const slotHeight = Math.min(52, Math.max(38, Math.round(slotWidth * 1.48)));
+  return { slotWidth, slotHeight, gap, dividerWidth };
+}
+
+function slotRadius(index: number, total: number, isSuccess: boolean, baseRadius: string): string {
+  if (!isSuccess) return baseRadius;
   if (total === 1) return '20px';
   if (index === 0) return '20px 0 0 20px';
   if (index === total - 1) return '0 20px 20px 0';
@@ -82,14 +123,19 @@ const DigitSlot: React.FC<DigitSlotProps> = ({
   enterDelay,
   exitDelay,
   pillWidth,
+  slotWidth,
+  slotHeight,
+  gap,
+  dividerWidth,
 }) => {
   const isSuccess = status === 'success';
+  const isCompact = slotWidth <= 29;
 
   const style: React.CSSProperties = {
-    width: isSuccess ? pillWidth / length : 'var(--slot)',
-    height: isSuccess ? 40 : 52,
-    borderRadius: slotRadius(index, length, isSuccess),
-    marginLeft: isSuccess || index === 0 ? 0 : 6,
+    width: isSuccess ? pillWidth / length : slotWidth,
+    height: isSuccess ? 40 : slotHeight,
+    borderRadius: slotRadius(index, length, isSuccess, isCompact ? '10px' : '12px'),
+    marginLeft: isSuccess || index === 0 ? 0 : gap,
     transitionDelay: isSuccess ? '0ms, 0ms, 0ms, 0ms, 180ms, 180ms, 180ms' : undefined,
   };
 
@@ -100,8 +146,8 @@ const DigitSlot: React.FC<DigitSlotProps> = ({
           aria-hidden="true"
           className="flex items-center justify-center transition-[width,margin,opacity] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none"
           style={{
-            width: isSuccess ? 0 : 18,
-            marginLeft: isSuccess ? 0 : 6,
+            width: isSuccess ? 0 : dividerWidth,
+            marginLeft: isSuccess ? 0 : gap,
             opacity: isSuccess ? 0 : 1,
           }}
         >
@@ -110,7 +156,8 @@ const DigitSlot: React.FC<DigitSlotProps> = ({
       )}
       <div
         className={cn(
-          'relative flex shrink-0 items-center justify-center overflow-hidden text-[22px] font-medium tabular-nums',
+          'relative flex shrink-0 items-center justify-center overflow-hidden font-medium tabular-nums',
+          isCompact ? 'text-[18px]' : 'text-[22px]',
           'transition-[width,height,border-radius,margin,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-[background-color,color,box-shadow]',
           status === 'success'
             ? 'bg-neutral-900 text-white dark:bg-neutral-50 dark:text-neutral-900'
@@ -197,9 +244,11 @@ export const VerificationCodeInput: React.FC<VerificationCodeInputProps> = ({
   });
   const [staggerExit, setStaggerExit] = useState(false);
   const [pillWidth, setPillWidth] = useState(140);
+  const [slotMetrics, setSlotMetrics] = useState<SlotMetrics>(() => getInitialSlotMetrics(length));
 
   const inputRef = useRef<HTMLInputElement>(null);
   const noteRef = useRef<HTMLParagraphElement>(null);
+  const boxRef = useRef<HTMLDivElement>(null);
   const slotsRef = useRef<HTMLDivElement>(null);
   const pillLabelRef = useRef<HTMLSpanElement>(null);
   const verifyEpochRef = useRef(0);
@@ -208,6 +257,31 @@ export const VerificationCodeInput: React.FC<VerificationCodeInputProps> = ({
   const isSuccess = status === 'success';
   const isLocked = status === 'checking' || status === 'success' || cooldownSec > 0;
   const dividerIndex = length % 2 === 0 && length > 3 ? length / 2 : 0;
+
+  useLayoutEffect(() => {
+    const box = boxRef.current;
+    if (!box) return;
+
+    const update = () => {
+      const width = box.clientWidth;
+      if (width <= 0) return;
+      const next = computeSlotMetrics(width, length, dividerIndex);
+      setSlotMetrics((prev) =>
+        prev.slotWidth === next.slotWidth &&
+        prev.slotHeight === next.slotHeight &&
+        prev.gap === next.gap &&
+        prev.dividerWidth === next.dividerWidth
+          ? prev
+          : next,
+      );
+    };
+
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(box);
+    return () => ro.disconnect();
+  }, [length, dividerIndex]);
 
   useLayoutEffect(() => {
     if (pillLabelRef.current) {
@@ -358,21 +432,14 @@ export const VerificationCodeInput: React.FC<VerificationCodeInputProps> = ({
         </header>
 
         <div
+          ref={boxRef}
           className={cn(
-            'relative flex h-[96px] items-center justify-center rounded-[18px] bg-white ring-1 ring-black/[0.08] dark:bg-neutral-900 dark:ring-white/10',
+            'relative flex h-[88px] items-center justify-center overflow-hidden rounded-[18px] bg-white px-2.5 ring-1 ring-black/[0.08] sm:h-[96px] sm:px-3 dark:bg-neutral-900 dark:ring-white/10',
             'shadow-[0_1px_2px_rgb(0_0_0/0.04),0_6px_20px_-10px_rgb(0_0_0/0.12)]',
             'transition-shadow duration-150 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-neutral-900 dark:has-[input:focus-visible]:ring-white',
           )}
         >
-          <div
-            ref={slotsRef}
-            className={cn(
-              'relative flex items-center',
-              length <= 6
-                ? '[--slot:38px] min-[400px]:[--slot:44px]'
-                : '[--slot:28px] min-[400px]:[--slot:33px]',
-            )}
-          >
+          <div ref={slotsRef} className="relative flex items-center">
             <span
               aria-hidden="true"
               className={cn(
@@ -393,12 +460,16 @@ export const VerificationCodeInput: React.FC<VerificationCodeInputProps> = ({
                 caret={focused && status === 'idle' && cooldownSec <= 0 && idx === code.length}
                 digit={digit}
                 divider={dividerIndex > 0 && idx === dividerIndex}
+                dividerWidth={slotMetrics.dividerWidth}
                 enterDelay={entryAnim.stagger ? 0.04 * Math.max(0, idx - entryAnim.from) : null}
                 exitDelay={staggerExit ? (length - 1 - idx) * 0.03 : 0}
+                gap={slotMetrics.gap}
                 index={idx}
                 length={length}
                 masked={masked}
                 pillWidth={pillWidth}
+                slotHeight={slotMetrics.slotHeight}
+                slotWidth={slotMetrics.slotWidth}
                 status={status}
               />
             ))}
