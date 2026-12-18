@@ -1,0 +1,1 @@
+{"v":1,"alg":"PBKDF2-SHA256/AES-256-CTR+HMAC-SHA256","enc":"gzip","iter":100000,"salt":"","iv":"","mac":"","ct":""}

@@ -1,0 +1,80 @@
+name: Build & Release Packages
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Release tag version (e.g. v2.0.0)'
+        required: true
+        default: 'v2.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run format:check
+      - run: npm test
+      - run: python3 -m unittest scripts/test_data_integrity.py
+      - run: bash -n deploy/install.sh
+      - run: python3 -m py_compile deploy/serve.py scripts/package_release.py
+      - run: npm run build
+
+      - name: Package release artifacts
+        env:
+          REL_VERSION: ${{ github.event.inputs.version || github.ref_name }}
+        run: python3 scripts/package_release.py --dist-dir dist --out-dir release-artifacts --version "$REL_VERSION"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.inputs.version || github.ref_name }}
+          name: "习概备考通 ${{ github.event.inputs.version || github.ref_name }} · BUI 2.0 正式版"
+          files: release-artifacts/*
+          body: |
+            ## 习概备考通 ${{ github.event.inputs.version || github.ref_name }} · BUI 2.0 极简建筑美学版
+
+            ### Linux 服务器一键部署
+            ```bash
+            # 官方直连安装（默认 17891 端口，监听 0.0.0.0，自动配置 systemd / 用户态守护）
+            curl -fsSL https://raw.githubusercontent.com/HugehardJiang/xigai-exam-prep/main/deploy/install.sh | sudo bash
+
+            # 国内服务器镜像加速安装
+            curl -fsSL https://gh-proxy.com/https://raw.githubusercontent.com/HugehardJiang/xigai-exam-prep/main/deploy/install.sh | sudo bash -s -- --mirror https://gh-proxy.com/
+            ```
+
+            > 防火墙放行提示：如需外网或优化线路反代服务器直连源站，请放行 `17891/tcp`（如 `ufw allow 17891/tcp`）。
+
+            ### 常用运维命令
+            ```bash
+            xigai status                # 查看运行状态与访问地址
+            xigai update                # 一键更新（自动 SHA256 校验，失败自动回滚）
+            xigai port 3000             # 修改监听端口并重启
+            xigai rollback              # 回滚到上一版本
+            xigai uninstall -y          # 彻底卸载并清理
+            ```
+
+            ### 离线安装包说明
+            - `xigai-exam-prep-linux-server-${{ github.event.inputs.version || github.ref_name }}.tar.gz`：Linux 服务端发行包（含 `dist/`、`deploy/serve.py`、`deploy/install.sh`）
+            - `xigai-exam-prep-offline-singlefile-${{ github.event.inputs.version || github.ref_name }}.html`：全平台免解压单文件离线版
+            - `xigai-exam-prep-windows-${{ github.event.inputs.version || github.ref_name }}.zip`：Windows 一键启动离线包
+            - `xigai-exam-prep-macos-${{ github.event.inputs.version || github.ref_name }}.zip`：macOS 一键启动离线包
+            - `SHA256SUMS.txt`：所有发行包 SHA-256 校验清单

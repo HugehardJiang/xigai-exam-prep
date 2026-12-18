@@ -1,0 +1,24 @@
+{
+  "name": "习概备考通 —《习近平新时代中国特色社会主义思想概论》机考备考系统",
+  "short_name": "习概备考通",
+  "description": "《习近平新时代中国特色社会主义思想概论》期末备考与全真机考模拟系统 · 知识点精背 + 30 分钟机考模拟 + 艾宾浩斯错题本",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#FFFFFF",
+  "theme_color": "#FFFFFF",
+  "icons": [
+    {
+      "src": "./icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any maskable"
+    },
+    {
+      "src": "./favicon.png",
+      "sizes": "64x64",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}
