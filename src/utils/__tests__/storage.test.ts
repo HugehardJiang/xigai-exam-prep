@@ -9,6 +9,7 @@ import {
   isDueForEbbinghaus,
   loadCommunityPromptSeen,
   loadFontScale,
+  loadMockPriorityMode,
   loadOnboardingSeen,
   loadRecords,
   loadScratchpad,
@@ -18,6 +19,7 @@ import {
   recordDailyActivity,
   saveCommunityPromptSeen,
   saveFontScale,
+  saveMockPriorityMode,
   saveOnboardingSeen,
   saveRecords,
   saveScratchpad,
@@ -275,5 +277,11 @@ describe('storage domain logic', () => {
     expect(loadCommunityPromptSeen()).toBe(true);
     saveCommunityPromptSeen(false);
     expect(loadCommunityPromptSeen()).toBe(false);
+
+    expect(loadMockPriorityMode()).toBe(true);
+    saveMockPriorityMode(false);
+    expect(loadMockPriorityMode()).toBe(false);
+    saveMockPriorityMode(true);
+    expect(loadMockPriorityMode()).toBe(true);
   });
 });

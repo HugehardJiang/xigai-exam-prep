@@ -3,6 +3,8 @@ import {
   Bookmark,
   Brain,
   CheckCircle2,
+  Eye,
+  EyeOff,
   Flame,
   History,
   Play,
@@ -24,10 +26,11 @@ import type {
   WrongBookMode,
 } from '../types';
 import { shuffleArray } from '../utils/examGenerator';
-import { computeWeakSections } from '../utils/questionUtils';
+import { computeWeakSections, getMatchedNotePoints } from '../utils/questionUtils';
 import { getWrongBookCooldownRemainingMs, isDueForEbbinghaus } from '../utils/storage';
 import type { GradedState } from './practice/PracticeFeedback';
 import { PracticeView } from './PracticeView';
+import { ReviewQuestionCard } from './review/ReviewQuestionCard';
 import { Badge, Button, Card, EmptyState, HoldButton, SmoothTabs } from './bui';
 
 interface ReviewModuleProps {
@@ -95,6 +98,9 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
     const [subTab, setSubTab] = useState<ReviewSubTab>('wrong');
     const [wrongView, setWrongView] = useState<WrongBookView>('active');
     const [chapterFilter, setChapterFilter] = useState<string>('all');
+    const [bookmarkChapterFilter, setBookmarkChapterFilter] = useState<string>('all');
+    const [bookmarkShowAnswers, setBookmarkShowAnswers] = useState(true);
+    const [wrongShowAnswers, setWrongShowAnswers] = useState(true);
     const [multiScope, setMultiScope] = useState<MultiScope>('all');
 
     const [drillSession, setDrillSession] = useState<{
@@ -233,6 +239,23 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
       () => questions.filter((q) => records[q.id]?.bookmarked),
       [questions, records],
     );
+
+    const bookmarkedChapterIds = useMemo(() => {
+      const ids = new Set<string>();
+      for (const q of bookmarkedQuestions) ids.add(q.chapterId);
+      return ids;
+    }, [bookmarkedQuestions]);
+
+    const filteredBookmarkedQuestions = useMemo(() => {
+      if (bookmarkChapterFilter === 'all') return bookmarkedQuestions;
+      return bookmarkedQuestions.filter((q) => q.chapterId === bookmarkChapterFilter);
+    }, [bookmarkedQuestions, bookmarkChapterFilter]);
+
+    const getNoteHeadings = (q: Question): string[] => {
+      const secNote = notesMap[q.sectionId];
+      if (!secNote) return [];
+      return getMatchedNotePoints(q, secNote).map((p) => p.heading);
+    };
 
     const handleClearWrongBook = () => {
       for (const q of wrongQuestions) {
@@ -506,6 +529,20 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                     </select>
 
                     <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setWrongShowAnswers((prev) => !prev)}
+                        className="gap-1.5"
+                      >
+                        {wrongShowAnswers ? (
+                          <EyeOff aria-hidden="true" className="size-3.5" />
+                        ) : (
+                          <Eye aria-hidden="true" className="size-3.5" />
+                        )}
+                        <span>{wrongShowAnswers ? '隐藏自测' : '答案直显'}</span>
+                      </Button>
+
                       {dueEbbinghaus.length > 0 && (
                         <Button
                           variant="outline"
@@ -654,13 +691,13 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                         const cooldownMs = getWrongBookCooldownRemainingMs(rec, nowTs);
                         const cooldownMin = Math.max(1, Math.ceil(cooldownMs / 60000));
                         return (
-                          <Card
+                          <ReviewQuestionCard
                             key={q.id}
-                            radius="xl"
-                            className="bui-cv-auto flex items-start justify-between gap-3 p-4"
-                          >
-                            <div className="min-w-0 flex-1">
-                              <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                            question={q}
+                            showAnswer={wrongShowAnswers}
+                            notePointHeadings={getNoteHeadings(q)}
+                            badges={
+                              <>
                                 <Badge variant="subtle" size="sm">
                                   {q.type === 'judge'
                                     ? '判断'
@@ -698,51 +735,37 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                                     跨 30 分钟连对 2 次归档
                                   </Badge>
                                 )}
-                              </div>
-
-                              <p className="text-sm leading-relaxed font-medium text-zinc-950 dark:text-zinc-50">
-                                {q.stem}
-                              </p>
-                              <p className="mt-1.5 text-xs font-medium text-emerald-600 tabular-nums dark:text-emerald-400">
-                                参考答案：{q.answerStr}
-                              </p>
-                              {q.explanation && (
-                                <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-                                  <span className="font-medium text-zinc-800 dark:text-zinc-200">
-                                    解析：
-                                  </span>
-                                  {q.explanation}
-                                </p>
-                              )}
-                            </div>
-
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <Button
-                                variant="outline"
-                                size="xs"
-                                onClick={() =>
-                                  setDrillSession({
-                                    title: '错题重刷',
-                                    wrongBookMode: true,
-                                    source: 'wrong_book',
-                                    questions: [q],
-                                  })
-                                }
-                              >
-                                重刷
-                              </Button>
-                              <Button
-                                variant="ghost"
-                                size="icon"
-                                onClick={() => onRemoveFromWrongBook(q.id)}
-                                aria-label="标为已掌握"
-                                title="标为已掌握（保留在历史错题中）"
-                                className="size-7 text-zinc-400 hover:text-emerald-600 dark:text-zinc-500 dark:hover:text-emerald-400"
-                              >
-                                <CheckCircle2 aria-hidden="true" className="size-3.5" />
-                              </Button>
-                            </div>
-                          </Card>
+                              </>
+                            }
+                            actions={
+                              <>
+                                <Button
+                                  variant="outline"
+                                  size="xs"
+                                  onClick={() =>
+                                    setDrillSession({
+                                      title: '错题重刷',
+                                      wrongBookMode: true,
+                                      source: 'wrong_book',
+                                      questions: [q],
+                                    })
+                                  }
+                                >
+                                  重刷
+                                </Button>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => onRemoveFromWrongBook(q.id)}
+                                  aria-label="标为已掌握"
+                                  title="标为已掌握（保留在历史错题中）"
+                                  className="size-7 text-zinc-400 hover:text-emerald-600 dark:text-zinc-500 dark:hover:text-emerald-400"
+                                >
+                                  <CheckCircle2 aria-hidden="true" className="size-3.5" />
+                                </Button>
+                              </>
+                            }
+                          />
                         );
                       })}
                     </div>
@@ -758,13 +781,13 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                     {masteredWrongQuestions.map((q) => {
                       const rec = records[q.id]!;
                       return (
-                        <Card
+                        <ReviewQuestionCard
                           key={q.id}
-                          radius="xl"
-                          className="bui-cv-auto flex items-start justify-between gap-3 p-4"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="mb-1.5 flex flex-wrap items-center gap-1.5 text-xs">
+                          question={q}
+                          showAnswer={wrongShowAnswers}
+                          notePointHeadings={getNoteHeadings(q)}
+                          badges={
+                            <>
                               <Badge variant="subtle" size="sm">
                                 {q.type === 'judge'
                                   ? '判断'
@@ -781,51 +804,37 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                               <Badge variant="success" size="sm">
                                 已掌握
                               </Badge>
-                            </div>
-
-                            <p className="text-sm leading-relaxed font-medium text-zinc-950 dark:text-zinc-50">
-                              {q.stem}
-                            </p>
-                            <p className="mt-1.5 text-xs font-medium text-emerald-600 tabular-nums dark:text-emerald-400">
-                              参考答案：{q.answerStr}
-                            </p>
-                            {q.explanation && (
-                              <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-                                <span className="font-medium text-zinc-800 dark:text-zinc-200">
-                                  解析：
-                                </span>
-                                {q.explanation}
-                              </p>
-                            )}
-                          </div>
-
-                          <div className="flex shrink-0 items-center gap-1.5">
-                            <Button
-                              variant="outline"
-                              size="xs"
-                              onClick={() =>
-                                setDrillSession({
-                                  title: '已掌握错题重刷',
-                                  wrongBookMode: true,
-                                  source: 'wrong_book',
-                                  questions: [q],
-                                })
-                              }
-                            >
-                              重刷
-                            </Button>
-                            <Button
-                              variant="ghost"
-                              size="xs"
-                              onClick={() => onReturnToWrongBook(q.id)}
-                              title="重新放回「待攻克」重点巩固"
-                              className="h-7 gap-1 px-2 text-zinc-500 hover:text-amber-700 dark:text-zinc-400 dark:hover:text-amber-300"
-                            >
-                              <RotateCcw aria-hidden="true" className="size-3" />
-                              <span className="hidden sm:inline">放回待攻克</span>
-                            </Button>
-                          </div>
-                        </Card>
+                            </>
+                          }
+                          actions={
+                            <>
+                              <Button
+                                variant="outline"
+                                size="xs"
+                                onClick={() =>
+                                  setDrillSession({
+                                    title: '已掌握错题重刷',
+                                    wrongBookMode: true,
+                                    source: 'wrong_book',
+                                    questions: [q],
+                                  })
+                                }
+                              >
+                                重刷
+                              </Button>
+                              <Button
+                                variant="ghost"
+                                size="xs"
+                                onClick={() => onReturnToWrongBook(q.id)}
+                                title="重新放回「待攻克」重点巩固"
+                                className="h-7 gap-1 px-2 text-zinc-500 hover:text-amber-700 dark:text-zinc-400 dark:hover:text-amber-300"
+                              >
+                                <RotateCcw aria-hidden="true" className="size-3" />
+                                <span className="hidden sm:inline">放回待攻克</span>
+                              </Button>
+                            </>
+                          }
+                        />
                       );
                     })}
                   </div>
@@ -1018,35 +1027,109 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
 
             {subTab === 'bookmarks' && (
               <div className="space-y-3">
-                <Card
-                  radius="2xl"
-                  className="bui-enter flex items-center justify-between gap-3 p-4"
-                  style={enterStyle(1)}
-                >
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
-                      收藏题目
-                    </span>
-                    <Badge variant="subtle" size="sm">
-                      {bookmarkedQuestions.length}
-                    </Badge>
+                <Card radius="2xl" className="bui-enter space-y-3 p-4" style={enterStyle(1)}>
+                  <div className="flex flex-wrap items-center justify-between gap-2.5">
+                    <div className="flex items-center gap-2">
+                      <span className="text-sm font-semibold tracking-tight text-zinc-950 dark:text-zinc-50">
+                        收藏题目
+                      </span>
+                      <Badge variant="subtle" size="sm">
+                        {filteredBookmarkedQuestions.length}
+                      </Badge>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={bookmarkedQuestions.length === 0}
+                        onClick={() => setBookmarkShowAnswers((prev) => !prev)}
+                        className="gap-1.5"
+                      >
+                        {bookmarkShowAnswers ? (
+                          <EyeOff aria-hidden="true" className="size-3.5" />
+                        ) : (
+                          <Eye aria-hidden="true" className="size-3.5" />
+                        )}
+                        <span>{bookmarkShowAnswers ? '隐藏自测' : '答案直显'}</span>
+                      </Button>
+
+                      <Button
+                        size="sm"
+                        disabled={filteredBookmarkedQuestions.length === 0}
+                        onClick={() =>
+                          setDrillSession({
+                            title: '收藏夹练习',
+                            wrongBookMode: false,
+                            source: 'bookmark',
+                            questions: [...filteredBookmarkedQuestions],
+                          })
+                        }
+                      >
+                        <Play aria-hidden="true" className="size-3.5 fill-current" />
+                        <span>刷收藏题</span>
+                      </Button>
+
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={filteredBookmarkedQuestions.length < 2}
+                        onClick={() =>
+                          setDrillSession({
+                            title: '收藏夹随机抽练',
+                            wrongBookMode: false,
+                            source: 'bookmark',
+                            questions: shuffleArray(filteredBookmarkedQuestions),
+                          })
+                        }
+                      >
+                        <Shuffle aria-hidden="true" className="size-3.5" />
+                        <span>随机刷</span>
+                      </Button>
+                    </div>
                   </div>
 
-                  <Button
-                    size="sm"
-                    disabled={bookmarkedQuestions.length === 0}
-                    onClick={() =>
-                      setDrillSession({
-                        title: '收藏夹练习',
-                        wrongBookMode: false,
-                        source: 'bookmark',
-                        questions: [...bookmarkedQuestions],
-                      })
-                    }
-                  >
-                    <Play aria-hidden="true" className="size-3.5 fill-current" />
-                    <span>刷收藏题</span>
-                  </Button>
+                  {bookmarkedChapterIds.size >= 2 && (
+                    <div className="flex flex-wrap items-center gap-1.5 border-t border-zinc-200/70 pt-3 dark:border-zinc-800/80">
+                      <button
+                        type="button"
+                        onClick={() => setBookmarkChapterFilter('all')}
+                        className={cn(
+                          'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150',
+                          bookmarkChapterFilter === 'all'
+                            ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                            : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-900',
+                          FOCUS_RING,
+                        )}
+                      >
+                        全部 ({bookmarkedQuestions.length})
+                      </button>
+                      {chapters
+                        .filter((ch) => bookmarkedChapterIds.has(ch.id))
+                        .map((ch) => {
+                          const count = bookmarkedQuestions.filter(
+                            (q) => q.chapterId === ch.id,
+                          ).length;
+                          const active = bookmarkChapterFilter === ch.id;
+                          return (
+                            <button
+                              key={ch.id}
+                              type="button"
+                              onClick={() => setBookmarkChapterFilter(ch.id)}
+                              className={cn(
+                                'rounded-full border px-2.5 py-1 text-[11px] font-medium transition-colors duration-150',
+                                active
+                                  ? 'border-zinc-900 bg-zinc-900 text-white dark:border-zinc-100 dark:bg-zinc-100 dark:text-zinc-950'
+                                  : 'border-zinc-200 bg-white text-zinc-600 hover:bg-zinc-100 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-400 dark:hover:bg-zinc-900',
+                                FOCUS_RING,
+                              )}
+                            >
+                              {ch.index === 0 ? '导论' : ch.title} ({count})
+                            </button>
+                          );
+                        })}
+                    </div>
+                  )}
                 </Card>
 
                 {bookmarkedQuestions.length === 0 ? (
@@ -1055,47 +1138,57 @@ export const ReviewModule: React.FC<ReviewModuleProps> = React.memo(
                     title="尚未收藏题目"
                     description="刷题时点击右上角书签或按 S 键即可收录到此处。"
                   />
+                ) : filteredBookmarkedQuestions.length === 0 ? (
+                  <EmptyState
+                    icon={Bookmark}
+                    title="该章节暂无收藏题目"
+                    description="切换「全部」查看其他章节的收藏。"
+                  />
                 ) : (
                   <div className="space-y-2.5">
-                    {bookmarkedQuestions.map((q) => (
-                      <Card
+                    {filteredBookmarkedQuestions.map((q) => (
+                      <ReviewQuestionCard
                         key={q.id}
-                        radius="xl"
-                        className="bui-cv-auto flex items-start justify-between gap-3 p-4"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <div className="mb-1.5 flex flex-wrap items-center gap-1.5">
+                        question={q}
+                        showAnswer={bookmarkShowAnswers}
+                        notePointHeadings={getNoteHeadings(q)}
+                        badges={
+                          <>
                             <Badge variant="subtle" size="sm">
                               {q.type === 'judge' ? '判断' : q.type === 'single' ? '单选' : '多选'}
                             </Badge>
                             <Badge variant="outline" size="sm">
                               {q.bankName}
                             </Badge>
-                          </div>
-                          <p className="text-sm leading-relaxed font-medium text-zinc-950 dark:text-zinc-50">
-                            {q.stem}
-                          </p>
-                          <p className="mt-1.5 text-xs font-medium text-emerald-600 tabular-nums dark:text-emerald-400">
-                            参考答案：{q.answerStr}
-                          </p>
-                          {q.explanation && (
-                            <p className="mt-1 text-xs leading-relaxed text-zinc-600 dark:text-zinc-400">
-                              <span className="font-medium text-zinc-800 dark:text-zinc-200">
-                                解析：
-                              </span>
-                              {q.explanation}
-                            </p>
-                          )}
-                        </div>
-                        <Button
-                          variant="ghost"
-                          size="xs"
-                          onClick={() => onToggleBookmark(q.id)}
-                          className="shrink-0 text-zinc-500 hover:text-rose-600 dark:text-zinc-400 dark:hover:text-rose-400"
-                        >
-                          取消收藏
-                        </Button>
-                      </Card>
+                          </>
+                        }
+                        actions={
+                          <>
+                            <Button
+                              variant="outline"
+                              size="xs"
+                              onClick={() =>
+                                setDrillSession({
+                                  title: '收藏题重刷',
+                                  wrongBookMode: false,
+                                  source: 'bookmark',
+                                  questions: [q],
+                                })
+                              }
+                            >
+                              重刷
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="xs"
+                              onClick={() => onToggleBookmark(q.id)}
+                              className="text-zinc-500 hover:text-rose-600 dark:text-zinc-400 dark:hover:text-rose-400"
+                            >
+                              取消收藏
+                            </Button>
+                          </>
+                        }
+                      />
                     ))}
                   </div>
                 )}

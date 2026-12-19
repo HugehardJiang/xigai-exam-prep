@@ -1405,6 +1405,7 @@ export default function App() {
                     banks={questionBank.banks}
                     chapters={questionBank.chapters}
                     questions={questionBank.questions}
+                    records={records}
                     examHistory={examHistory}
                     soundEnabled={soundEnabled}
                     onCelebrate={triggerCelebrate}
