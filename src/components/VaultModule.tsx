@@ -93,6 +93,65 @@ function toPracticeQuestions(items: VaultQuestion[]): Question[] {
   }));
 }
 
+interface CompactPredictedTip {
+  kind: 'single' | 'multiple' | 'other';
+  text: string;
+}
+
+function formatNumberRuns(sortedUnique: number[]): string {
+  const runs: Array<[number, number]> = [];
+  for (const n of sortedUnique) {
+    const last = runs[runs.length - 1];
+    if (last && n === last[1] + 1) {
+      last[1] = n;
+    } else {
+      runs.push([n, n]);
+    }
+  }
+  if (runs.length > 3) {
+    return `#${sortedUnique[0]}–${sortedUnique[sortedUnique.length - 1]} (${sortedUnique.length}处)`;
+  }
+  return runs.map(([start, end]) => (start === end ? `#${start}` : `#${start}–${end}`)).join(', ');
+}
+
+function compactPredictedTips(tips: string[]): CompactPredictedTip[] {
+  const singleNums = new Set<number>();
+  const multipleNums = new Set<number>();
+  const otherSeen = new Set<string>();
+  const others: CompactPredictedTip[] = [];
+
+  for (const raw of tips) {
+    const tip = raw.trim();
+    if (!tip) continue;
+    const singleMatch = tip.match(/单选(?:押题)?\s*#?(\d+)/);
+    if (singleMatch) {
+      singleNums.add(Number(singleMatch[1]));
+      continue;
+    }
+    const multiMatch = tip.match(/多选(?:押题)?\s*#?(\d+)/);
+    if (multiMatch) {
+      multipleNums.add(Number(multiMatch[1]));
+      continue;
+    }
+    if (!otherSeen.has(tip)) {
+      otherSeen.add(tip);
+      others.push({ kind: 'other', text: tip });
+    }
+  }
+
+  const out: CompactPredictedTip[] = [];
+  if (singleNums.size > 0) {
+    const sorted = [...singleNums].sort((a, b) => a - b);
+    out.push({ kind: 'single', text: `单选 ${formatNumberRuns(sorted)}` });
+  }
+  if (multipleNums.size > 0) {
+    const sorted = [...multipleNums].sort((a, b) => a - b);
+    out.push({ kind: 'multiple', text: `多选 ${formatNumberRuns(sorted)}` });
+  }
+  out.push(...others);
+  return out;
+}
+
 export const VaultModule: React.FC<VaultModuleProps> = React.memo(
   ({
     data,
@@ -358,15 +417,26 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
       return filteredSprint.reduce((acc, ch) => acc + ch.points.length, 0);
     }, [isSearching, mode, filteredComp, filteredPred, filteredSprint]);
 
-    const renderSourceStatusAndButton = (linkedQuestions: VaultQuestion[], label: string) => {
+    const renderSourceStatusAndButton = (
+      linkedQuestions: VaultQuestion[],
+      label: string,
+      inline = false,
+    ) => {
       if (linkedQuestions.length === 0) return null;
       const total = linkedQuestions.length;
       const allCorrect = linkedQuestions.every(
         (item) => records[item.id]?.lastResult === 'correct',
       );
       const hasWrong = linkedQuestions.some((item) => records[item.id]?.lastResult === 'wrong');
+      const Wrapper = inline ? 'span' : 'div';
       return (
-        <div className="flex shrink-0 items-center gap-1.5">
+        <Wrapper
+          className={
+            inline
+              ? 'ml-2 inline-flex -translate-y-px items-center gap-1.5 align-middle'
+              : 'ml-auto flex shrink-0 items-center gap-1.5'
+          }
+        >
           {allCorrect && (
             <Badge variant="success" size="sm" className="gap-1">
               <CheckCircle2 aria-hidden="true" className="size-3" />
@@ -382,12 +452,12 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
             variant="outline"
             size="xs"
             onClick={() => startQuiz(`考点自测 · ${label}`, linkedQuestions)}
-            className="gap-1"
+            className="h-6 gap-1 rounded-full px-2.5 text-[11px]"
           >
             <Play aria-hidden="true" className="size-3" />
-            <span>自测 ({total})</span>
+            <span>自测 {total}</span>
           </Button>
-        </div>
+        </Wrapper>
       );
     };
 
@@ -916,39 +986,47 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                       </h2>
                     </CardHeader>
                     <div className="border-t border-zinc-200 dark:border-zinc-800" />
-                    <CardContent className="space-y-3 pt-4 sm:pt-5">
+                    <CardContent className="space-y-3 px-2.5 pt-3.5 sm:px-6 sm:pt-5">
                       {ch.items.map((item) => {
                         const linked = predQuestionsBySource.get(item.id) ?? [];
+                        const compactTips = showTips ? compactPredictedTips(item.tips) : [];
                         return (
                           <article
                             key={item.id}
-                            className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
+                            className="rounded-xl border border-zinc-200 bg-zinc-50/50 px-3 py-3 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
                           >
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                              <h3 className="min-w-0 flex-1 text-sm leading-6 font-semibold text-zinc-950 dark:text-zinc-50">
-                                <span className="mr-1.5 text-zinc-400 tabular-nums dark:text-zinc-500">
-                                  {item.number}.
-                                </span>
-                                {item.title}
-                              </h3>
-                              {renderSourceStatusAndButton(linked, item.title)}
-                            </div>
+                            <h3 className="text-sm leading-6 font-semibold text-zinc-950 dark:text-zinc-50">
+                              <span className="mr-1.5 text-zinc-400 tabular-nums dark:text-zinc-500">
+                                {item.number}.
+                              </span>
+                              {item.title}
+                              {compactTips.length === 0 &&
+                                renderSourceStatusAndButton(linked, item.title, true)}
+                            </h3>
 
-                            {showTips && item.tips.length > 0 && (
-                              <div className="mt-2 flex flex-wrap gap-1.5">
-                                {item.tips.map((tip, idx) => (
-                                  <span
-                                    key={idx}
-                                    className={cn(
-                                      'inline-flex items-center rounded-md border px-2 py-0.5 text-[11px] font-medium',
-                                      tip.includes('单选')
-                                        ? 'border-rose-200 bg-rose-50/90 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300'
-                                        : 'border-sky-200 bg-sky-50/90 text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-300',
-                                    )}
-                                  >
-                                    {tip}
-                                  </span>
-                                ))}
+                            {compactTips.length > 0 && (
+                              <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  {compactTips.map((tip, idx) => {
+                                    const isSingle =
+                                      tip.kind === 'single' ||
+                                      (tip.kind === 'other' && tip.text.includes('单选'));
+                                    return (
+                                      <span
+                                        key={idx}
+                                        className={cn(
+                                          'inline-flex items-center rounded-md border px-1.5 py-0.5 text-[11px] font-medium',
+                                          isSingle
+                                            ? 'border-rose-200 bg-rose-50/90 text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300'
+                                            : 'border-sky-200 bg-sky-50/90 text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-300',
+                                        )}
+                                      >
+                                        {tip.text}
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                                {renderSourceStatusAndButton(linked, item.title, false)}
                               </div>
                             )}
 
@@ -966,7 +1044,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                                         return (
                                           <span
                                             key={rIdx}
-                                            className="mx-0.5 inline rounded-sm border border-rose-200 bg-rose-50/90 px-1 py-0.5 font-medium text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300"
+                                            className="mx-0.5 inline rounded-sm border border-rose-200 bg-rose-50/90 box-decoration-clone px-1 py-0.5 font-medium text-rose-800 dark:border-rose-900/70 dark:bg-rose-950/50 dark:text-rose-300"
                                           >
                                             {run.t}
                                           </span>
@@ -981,7 +1059,7 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                                         return (
                                           <span
                                             key={rIdx}
-                                            className="mx-0.5 inline rounded-sm border border-sky-200 bg-sky-50/90 px-1 py-0.5 font-medium text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-300"
+                                            className="mx-0.5 inline rounded-sm border border-sky-200 bg-sky-50/90 box-decoration-clone px-1 py-0.5 font-medium text-sky-800 dark:border-sky-900/70 dark:bg-sky-950/50 dark:text-sky-300"
                                           >
                                             {run.t}
                                           </span>
@@ -1045,20 +1123,18 @@ export const VaultModule: React.FC<VaultModuleProps> = React.memo(
                       )}
                     </CardHeader>
                     <div className="border-t border-zinc-200 dark:border-zinc-800" />
-                    <CardContent className="space-y-3 pt-4 sm:pt-5">
+                    <CardContent className="space-y-3 px-2.5 pt-3.5 sm:px-6 sm:pt-5">
                       {ch.points.map((pt) => {
                         const linked = sprintQuestionsBySource.get(pt.id) ?? [];
                         return (
                           <article
                             key={pt.id}
-                            className="rounded-xl border border-zinc-200 bg-zinc-50/50 p-3 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
+                            className="rounded-xl border border-zinc-200 bg-zinc-50/50 px-3 py-3 sm:p-4 dark:border-zinc-800 dark:bg-zinc-900/40"
                           >
-                            <div className="flex flex-wrap items-start justify-between gap-2">
-                              <h3 className="min-w-0 flex-1 text-sm font-semibold text-zinc-950 dark:text-zinc-50">
-                                {pt.title}
-                              </h3>
-                              {renderSourceStatusAndButton(linked, pt.title)}
-                            </div>
+                            <h3 className="text-sm leading-6 font-semibold text-zinc-950 dark:text-zinc-50">
+                              {pt.title}
+                              {renderSourceStatusAndButton(linked, pt.title, true)}
+                            </h3>
                             <ul className="mt-2 space-y-1.5 text-sm leading-6 text-zinc-700 dark:text-zinc-300">
                               {pt.lines.map((line, idx) => (
                                 <li key={idx} className="flex items-start gap-2">
