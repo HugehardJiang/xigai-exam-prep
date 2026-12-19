@@ -667,6 +667,7 @@ export function buildChapterBreakdown(
       total: 0,
       correct: 0,
       wrong: 0,
+      unanswered: 0,
     });
   }
 
@@ -675,7 +676,9 @@ export function buildChapterBreakdown(
     if (!stat) continue;
     const res = itemById.get(q.id);
     stat.total += 1;
-    if (res?.isCorrect) {
+    if (!res || res.userAnswer.length === 0) {
+      stat.unanswered = (stat.unanswered ?? 0) + 1;
+    } else if (res.isCorrect) {
       stat.correct += 1;
     } else {
       stat.wrong += 1;

@@ -19,7 +19,7 @@ import {
 } from '../bui';
 import { formatCountdown } from './mockConstants';
 
-type ReviewFilter = 'all' | 'wrong' | 'multiple' | 'flagged';
+type ReviewFilter = 'all' | 'wrong' | 'unanswered' | 'multiple' | 'flagged';
 
 interface MockReportViewProps {
   report: MockExamRecord;
@@ -34,7 +34,9 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
   onBackToLobby,
   onRestartExam,
 }) => {
-  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>('wrong');
+  const [reviewFilter, setReviewFilter] = useState<ReviewFilter>(() =>
+    report.items.some((i) => i.userAnswer.length > 0 && !i.isCorrect) ? 'wrong' : 'all',
+  );
 
   const itemById = useMemo(
     () => new Map(report.items.map((it) => [it.questionId, it])),
@@ -46,7 +48,8 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
       reportQuestions.filter((q) => {
         const it = itemById.get(q.id);
         if (!it) return false;
-        if (reviewFilter === 'wrong') return !it.isCorrect;
+        if (reviewFilter === 'wrong') return it.userAnswer.length > 0 && !it.isCorrect;
+        if (reviewFilter === 'unanswered') return it.userAnswer.length === 0;
         if (reviewFilter === 'multiple') return q.type === 'multiple';
         if (reviewFilter === 'flagged') return it.flagged;
         return true;
@@ -54,7 +57,10 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
     [reportQuestions, itemById, reviewFilter],
   );
 
-  const totalWrong = report.items.filter((i) => !i.isCorrect).length;
+  const answeredWrongCount = report.items.filter(
+    (i) => i.userAnswer.length > 0 && !i.isCorrect,
+  ).length;
+  const unansweredCount = report.items.filter((i) => i.userAnswer.length === 0).length;
   const flaggedCount = report.items.filter((i) => i.flagged).length;
   const multipleCount = reportQuestions.filter((q) => q.type === 'multiple').length;
   const totalQuestions = Math.max(reportQuestions.length, report.items.length, 1);
@@ -81,15 +87,32 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
     },
     {
       key: 'wrong',
-      label: '错题 / 未答',
-      count: totalWrong,
-      points: `${(100 - report.score).toFixed(1)} 分失分`,
-      swatch: 'bg-zinc-300 dark:bg-zinc-700',
+      label: '答错',
+      count: answeredWrongCount,
+      points: '',
+      swatch: 'bg-rose-500 dark:bg-rose-400',
     },
+    ...(unansweredCount > 0
+      ? [
+          {
+            key: 'unanswered',
+            label: '未作答',
+            count: unansweredCount,
+            points: '',
+            swatch: 'bg-zinc-300 dark:bg-zinc-700',
+          },
+        ]
+      : []),
   ];
 
   const filterItems = [
-    { id: 'wrong', title: '错题', badge: totalWrong || undefined, badgeTone: 'danger' as const },
+    {
+      id: 'wrong',
+      title: '错题',
+      badge: answeredWrongCount || undefined,
+      badgeTone: 'danger' as const,
+    },
+    ...(unansweredCount > 0 ? [{ id: 'unanswered', title: '未答', badge: unansweredCount }] : []),
     { id: 'all', title: '全部', badge: reportQuestions.length },
     { id: 'multiple', title: '多选', badge: multipleCount },
     { id: 'flagged', title: '疑难', badge: flaggedCount || undefined },
@@ -183,7 +206,12 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
             )}
           </div>
 
-          <ul className="mt-3 grid gap-2 sm:grid-cols-3">
+          <ul
+            className={cn(
+              'mt-3 grid gap-2',
+              unansweredCount > 0 ? 'sm:grid-cols-4' : 'sm:grid-cols-3',
+            )}
+          >
             {breakdownSegments.map((seg) => {
               const share = Math.round((seg.count / totalQuestions) * 100);
               return (
@@ -214,10 +242,11 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
           <div className="space-y-2">
             {report.chapterStats.map((st) => {
               const wrongPct = st.total > 0 ? Math.round((st.wrong / st.total) * 100) : 0;
+              const chUnanswered = st.unanswered ?? 0;
               return (
                 <div
                   key={st.chapterId}
-                  className="grid grid-cols-[72px_minmax(0,1fr)_72px] items-center gap-3 text-xs"
+                  className="grid grid-cols-[72px_minmax(0,1fr)_auto] items-center gap-3 text-xs"
                 >
                   <span className="truncate font-medium text-zinc-700 dark:text-zinc-300">
                     {st.chapterTitle}
@@ -228,13 +257,18 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
                         'h-full rounded-full transition-all duration-500 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-none',
                         st.wrong > 0
                           ? 'bg-rose-500 dark:bg-rose-400'
-                          : 'bg-emerald-500 dark:bg-emerald-400',
+                          : chUnanswered > 0
+                            ? 'bg-zinc-300 dark:bg-zinc-700'
+                            : 'bg-emerald-500 dark:bg-emerald-400',
                       )}
-                      style={{ width: `${st.wrong > 0 ? wrongPct : 100}%` }}
+                      style={{
+                        width: `${st.wrong > 0 ? wrongPct : chUnanswered > 0 ? Math.round((chUnanswered / st.total) * 100) : 100}%`,
+                      }}
                     />
                   </div>
-                  <span className="text-right text-[11px] text-zinc-500 tabular-nums dark:text-zinc-400">
+                  <span className="text-right text-[11px] whitespace-nowrap text-zinc-500 tabular-nums dark:text-zinc-400">
                     错 {st.wrong}/{st.total}
+                    {chUnanswered > 0 ? ` · 未答 ${chUnanswered}` : ''}
                   </span>
                 </div>
               );
@@ -262,7 +296,9 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
               title="该筛选条件下暂无题目"
               description={
                 reviewFilter === 'wrong'
-                  ? '本次模考全部答对，表现非常出色。'
+                  ? unansweredCount > 0
+                    ? '本次已作答题目全部正确，未作答题目不计入错题。'
+                    : '本次模考全部答对，表现非常出色。'
                   : '尝试切换其他筛选标签查看答题详情。'
               }
               className="border-dashed bg-zinc-50/50 py-10 dark:bg-zinc-900/30"
@@ -271,6 +307,7 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
             <div className="space-y-3">
               {filteredReview.map((q) => {
                 const it = itemById.get(q.id)!;
+                const isUnanswered = it.userAnswer.length === 0;
                 const origIdx = reportQuestions.findIndex((x) => x.id === q.id) + 1;
                 return (
                   <div
@@ -279,14 +316,21 @@ export const MockReportView: React.FC<MockReportViewProps> = ({
                   >
                     <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-xs">
                       <div className="flex flex-wrap items-center gap-2">
-                        <Badge variant={it.isCorrect ? 'success' : 'danger'} size="sm">
-                          {it.isCorrect ? (
+                        {it.isCorrect ? (
+                          <Badge variant="success" size="sm">
                             <CheckCircle2 aria-hidden="true" className="size-3" />
-                          ) : (
+                            <span>正确</span>
+                          </Badge>
+                        ) : isUnanswered ? (
+                          <Badge variant="subtle" size="sm">
+                            <span>未作答 · 不计入错题</span>
+                          </Badge>
+                        ) : (
+                          <Badge variant="danger" size="sm">
                             <XCircle aria-hidden="true" className="size-3" />
-                          )}
-                          <span>{it.isCorrect ? '正确' : '错误'}</span>
-                        </Badge>
+                            <span>错误</span>
+                          </Badge>
+                        )}
                         <span className="font-medium text-zinc-900 tabular-nums dark:text-zinc-100">
                           第 {origIdx} 题
                         </span>

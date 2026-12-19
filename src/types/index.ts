@@ -132,6 +132,7 @@ export interface MockExamChapterStat {
   total: number;
   correct: number;
   wrong: number;
+  unanswered?: number;
 }
 
 export interface MockExamItemResult {

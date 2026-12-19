@@ -185,6 +185,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
 
       const srcMeta = sourceOptions.find((s) => s.id === src);
       const score = calculateExamScore(singleCorrect, multipleCorrect);
+      const answeredTotal = items.filter((it) => it.userAnswer.length > 0).length;
       const record: MockExamRecord = {
         id: `exam-${Date.now()}`,
         sourceLabel: srcMeta?.label ?? src,
@@ -197,7 +198,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
         multipleCorrect,
         score,
         maxScore: 100,
-        avgTimePerQuestionSec: Number((usedSec / qs.length).toFixed(1)),
+        avgTimePerQuestionSec: answeredTotal > 0 ? Number((usedSec / answeredTotal).toFixed(1)) : 0,
         chapterStats: buildChapterBreakdown(qs, items, chapters),
         items,
       };
@@ -275,7 +276,12 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
     );
 
     const recentQuestionIds = useMemo(
-      () => new Set(examHistory[0]?.items.map((it) => it.questionId) ?? []),
+      () =>
+        new Set(
+          examHistory[0]?.items
+            .filter((it) => it.userAnswer.length > 0)
+            .map((it) => it.questionId) ?? [],
+        ),
       [examHistory],
     );
 
@@ -677,7 +683,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
             onClose={closeConfirmSubmit}
             size="sm"
             title="确认交卷"
-            description="交卷后将立即结算得分，并自动将错题同步写入错题本。"
+            description="交卷后将立即结算得分；仅已作答的错题会写入错题本，未作答题目保持未做状态。"
             footer={
               <div className="flex items-center justify-end gap-2">
                 <Button variant="outline" size="sm" onClick={closeConfirmSubmit}>
@@ -714,7 +720,7 @@ export const MockExamModule: React.FC<MockExamModuleProps> = React.memo(
                 }
                 description={
                   unansweredCount > 0
-                    ? `当前已答 ${answeredCount}/${examQuestions.length} 题。未答题目将按 0 分计入错题，请长按确认按钮提前交卷。`
+                    ? `当前已答 ${answeredCount}/${examQuestions.length} 题。未答题目本卷按 0 分结算，但保持「未做」状态、不会计入错题本，请长按确认按钮提前交卷。`
                     : `剩余时间 ${formatCountdown(remainingSec)}，确认后即可生成本次模考诊断报告。`
                 }
               />

@@ -843,9 +843,10 @@ export default function App() {
     });
 
     const examNow = Date.now();
+    const answeredItems = examRecord.items.filter((item) => item.userAnswer.length > 0);
     let next = recordsRef.current;
     let dStats = dailyStatsRef.current;
-    for (const item of examRecord.items) {
+    for (const item of answeredItems) {
       const outcome = applyAnswerRecord(
         next,
         item.questionId,
@@ -868,7 +869,7 @@ export default function App() {
 
     setSessionStats((prev) => {
       let { answered, correct, streak } = prev;
-      for (const item of examRecord.items) {
+      for (const item of answeredItems) {
         answered += 1;
         if (item.isCorrect) {
           correct += 1;

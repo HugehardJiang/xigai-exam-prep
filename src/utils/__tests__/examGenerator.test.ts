@@ -142,23 +142,25 @@ describe('grading & scoring', () => {
     expect(calculateExamScore(40, 6)).toBe(75);
   });
 
-  it('builds chapter breakdown accurately', () => {
+  it('builds chapter breakdown accurately and separates unanswered from wrong', () => {
     const exam = generateMockExam(bank, 'all_dedup', createSeededRng(7));
     const items: MockExamItemResult[] = exam.questions.map((q, idx) => ({
       questionId: q.id,
-      userAnswer: idx % 2 === 0 ? q.answer : [],
+      userAnswer: idx % 3 === 0 ? q.answer : idx % 3 === 1 ? ['Z'] : [],
       correctAnswer: q.answer,
-      isCorrect: idx % 2 === 0,
+      isCorrect: idx % 3 === 0,
       flagged: false,
-      timeSpentSec: 10,
+      timeSpentSec: idx % 3 === 2 ? 0 : 10,
     }));
     const stats = buildChapterBreakdown(exam.questions, items, bank.chapters);
     const total = stats.reduce((s, c) => s + c.total, 0);
     const correct = stats.reduce((s, c) => s + c.correct, 0);
     const wrong = stats.reduce((s, c) => s + c.wrong, 0);
+    const unanswered = stats.reduce((s, c) => s + (c.unanswered ?? 0), 0);
     expect(total).toBe(60);
-    expect(correct).toBe(30);
-    expect(wrong).toBe(30);
+    expect(correct).toBe(20);
+    expect(wrong).toBe(20);
+    expect(unanswered).toBe(20);
   });
 });
 
