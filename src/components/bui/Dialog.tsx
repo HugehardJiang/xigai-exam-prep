@@ -1,6 +1,6 @@
 import { X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { type ReactNode, useId, useRef } from 'react';
+import { type ReactNode, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import { EASE_OUT } from '../../lib/motion';
@@ -43,22 +43,53 @@ export function Dialog({
   closeOnBackdropClick = true,
 }: DialogProps) {
   const panelRef = useRef<HTMLDivElement>(null);
+  const backdropRef = useRef<HTMLDivElement>(null);
   const titleId = useId();
   const descId = useId();
 
   useFocusTrap(open, panelRef, onClose);
 
+  useEffect(() => {
+    if (!open || typeof window === 'undefined') return;
+    const vv = window.visualViewport;
+    const syncViewport = () => {
+      const el = backdropRef.current;
+      if (!el) return;
+      if (vv && vv.scale <= 1.01) {
+        el.style.setProperty('--vv-top', `${Math.max(0, Math.round(vv.offsetTop))}px`);
+        el.style.setProperty('--vv-height', `${Math.round(vv.height)}px`);
+      } else {
+        el.style.removeProperty('--vv-top');
+        el.style.removeProperty('--vv-height');
+      }
+    };
+
+    syncViewport();
+    vv?.addEventListener('resize', syncViewport);
+    vv?.addEventListener('scroll', syncViewport);
+    window.addEventListener('resize', syncViewport);
+    return () => {
+      vv?.removeEventListener('resize', syncViewport);
+      vv?.removeEventListener('scroll', syncViewport);
+      window.removeEventListener('resize', syncViewport);
+    };
+  }, [open]);
+
   const content = (
     <AnimatePresence>
       {open && (
         <motion.div
+          ref={backdropRef}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           initial={{ opacity: 0 }}
           transition={{ duration: 0.16, ease: EASE_OUT }}
+          style={{ top: 'var(--vv-top, 0px)', height: 'var(--vv-height, 100dvh)' }}
           className={cn(
-            'fixed inset-0 z-50 flex justify-center bg-black/50 px-4 backdrop-blur-[2px]',
-            align === 'top' ? 'items-start pt-12 pb-6 sm:pt-16' : 'items-center py-6',
+            'fixed inset-x-0 z-50 flex justify-center bg-black/50 px-3 backdrop-blur-[2px] sm:px-4',
+            align === 'top'
+              ? 'items-start pt-3 pb-3 sm:pt-16 sm:pb-6'
+              : 'items-center py-3 sm:py-6',
           )}
           onClick={closeOnBackdropClick ? onClose : undefined}
         >
@@ -75,13 +106,13 @@ export function Dialog({
             transition={{ duration: 0.22, ease: EASE_OUT }}
             onClick={(e) => e.stopPropagation()}
             className={cn(
-              'flex max-h-[86vh] w-full flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white text-zinc-950 shadow-2xl outline-none dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50',
+              'flex max-h-full w-full flex-col overflow-hidden rounded-2xl border border-zinc-200 bg-white text-zinc-950 shadow-2xl outline-none sm:max-h-[86dvh] dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-50',
               SIZE_CLASS[size],
               className,
             )}
           >
             {(title || headerExtra || showCloseButton) && (
-              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-zinc-200 px-5 py-4 dark:border-zinc-800">
+              <div className="flex shrink-0 items-start justify-between gap-3 border-b border-zinc-200 px-4 py-3 sm:px-5 sm:py-4 dark:border-zinc-800">
                 <div className="min-w-0 flex-1">
                   {title && (
                     <h2
@@ -113,10 +144,10 @@ export function Dialog({
               </div>
             )}
 
-            <div className="min-h-0 flex-1 overflow-y-auto">{children}</div>
+            <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">{children}</div>
 
             {footer && (
-              <div className="shrink-0 border-t border-zinc-200 px-5 py-3.5 dark:border-zinc-800">
+              <div className="shrink-0 border-t border-zinc-200 px-4 py-3 sm:px-5 sm:py-3.5 dark:border-zinc-800">
                 {footer}
               </div>
             )}

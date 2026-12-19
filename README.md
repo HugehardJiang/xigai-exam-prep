@@ -81,16 +81,16 @@ curl -fsS http://127.0.0.1:17891/healthz
 
 ---
 
-## 📥 离线包直接下载（v1.3.2）
+## 📥 离线包直接下载（v1.4.0）
 
 前往 [GitHub Releases](https://github.com/HugehardJiang/xigai-exam-prep/releases) 获取各平台免依赖离线包，所有产物均附带 `SHA256SUMS.txt`：
 
 | 适用平台 | 发行包文件名 | 使用方式 |
 | :--- | :--- | :--- |
-| **Linux 服务器** | `xigai-exam-prep-linux-server-v1.3.2.tar.gz` | 配合 `deploy/install.sh --local-tarball` 离线部署或直接运行 `deploy/serve.py` |
-| **Windows** | `xigai-exam-prep-windows-v1.3.2.zip` | 解压后双击 `启动软件_Windows.bat` |
-| **macOS** | `xigai-exam-prep-macos-v1.3.2.zip` | 解压后双击 `启动软件_Mac.command` |
-| **全平台单文件** | `xigai-exam-prep-offline-singlefile-v1.3.2.html` | 任意现代浏览器直接打开即可离线刷题 |
+| **Linux 服务器** | `xigai-exam-prep-linux-server-v1.4.0.tar.gz` | 配合 `deploy/install.sh --local-tarball` 离线部署或直接运行 `deploy/serve.py` |
+| **Windows** | `xigai-exam-prep-windows-v1.4.0.zip` | 解压后双击 `启动软件_Windows.bat` |
+| **macOS** | `xigai-exam-prep-macos-v1.4.0.zip` | 解压后双击 `启动软件_Mac.command` |
+| **全平台单文件** | `xigai-exam-prep-offline-singlefile-v1.4.0.html` | 任意现代浏览器直接打开即可离线刷题 |
 | **校验文件** | `SHA256SUMS.txt` | 执行 `sha256sum -c SHA256SUMS.txt` 校验完整性 |
 
 ---

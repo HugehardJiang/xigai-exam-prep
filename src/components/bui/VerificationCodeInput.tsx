@@ -99,7 +99,8 @@ function computeSlotMetrics(boxWidth: number, length: number, dividerIndex: numb
   const maxSlot = length > 6 ? 36 : 44;
   const nonSlot = (length - 1) * gap + (dividerIndex > 0 ? dividerWidth + gap : 0);
   const slotWidth = Math.min(maxSlot, Math.max(minSlot, Math.floor((usable - nonSlot) / length)));
-  const slotHeight = Math.min(52, Math.max(38, Math.round(slotWidth * 1.48)));
+  const maxSlotH = boxWidth < 300 ? 44 : boxWidth < 360 ? 48 : 52;
+  const slotHeight = Math.min(maxSlotH, Math.max(38, Math.round(slotWidth * 1.42)));
   return { slotWidth, slotHeight, gap, dividerWidth };
 }
 
@@ -157,15 +158,23 @@ const DigitSlot: React.FC<DigitSlotProps> = ({
       <div
         className={cn(
           'relative flex shrink-0 items-center justify-center overflow-hidden font-medium tabular-nums',
-          isCompact ? 'text-[18px]' : 'text-[22px]',
+          length <= 6
+            ? isCompact
+              ? 'text-[20px]'
+              : 'text-[22px]'
+            : isCompact
+              ? 'text-[18px]'
+              : 'text-[20px]',
           'transition-[width,height,border-radius,margin,background-color,color,box-shadow] duration-300 ease-[cubic-bezier(0.23,1,0.32,1)] motion-reduce:transition-[background-color,color,box-shadow]',
           status === 'success'
             ? 'bg-neutral-900 text-white dark:bg-neutral-50 dark:text-neutral-900'
             : status === 'error'
               ? 'bg-red-500/[0.07] text-red-600 ring-1 ring-red-500/30 dark:bg-red-400/10 dark:text-red-400 dark:ring-red-400/30'
               : active
-                ? 'bg-white text-neutral-900 ring-1 ring-neutral-900/20 dark:bg-neutral-900 dark:text-neutral-50 dark:ring-white/25'
-                : 'bg-neutral-900/[0.04] text-neutral-900 ring-1 ring-transparent dark:bg-white/[0.06] dark:text-neutral-50',
+                ? 'bg-white text-neutral-950 ring-[1.5px] ring-neutral-900 shadow-[0_1px_3px_rgb(0_0_0/0.08)] dark:bg-neutral-800 dark:text-neutral-50 dark:ring-neutral-100'
+                : digit
+                  ? 'bg-neutral-900/[0.055] text-neutral-950 ring-1 ring-neutral-900/[0.08] dark:bg-white/[0.08] dark:text-neutral-50 dark:ring-white/10'
+                  : 'bg-neutral-900/[0.035] text-neutral-900 ring-1 ring-transparent dark:bg-white/[0.05] dark:text-neutral-50',
         )}
         style={style}
       >
@@ -200,7 +209,10 @@ const DigitSlot: React.FC<DigitSlotProps> = ({
           <motion.span
             animate={{ opacity: [1, 1, 0, 0] }}
             aria-hidden="true"
-            className="h-6 w-[1.5px] rounded-full bg-neutral-900 dark:bg-neutral-50"
+            className={cn(
+              'w-[1.5px] rounded-full bg-neutral-900 dark:bg-neutral-50',
+              isCompact ? 'h-5' : 'h-6',
+            )}
             transition={{
               duration: 1,
               times: [0, 0.5, 0.5, 1],
@@ -368,7 +380,7 @@ export const VerificationCodeInput: React.FC<VerificationCodeInputProps> = ({
       setStaggerExit(true);
       setCode('');
       setStatus('idle');
-      inputRef.current?.focus();
+      inputRef.current?.focus({ preventScroll: true });
     }, 520);
   };
 
@@ -385,25 +397,29 @@ export const VerificationCodeInput: React.FC<VerificationCodeInputProps> = ({
             aria-hidden="true"
             className="size-3 shrink-0 animate-spin motion-reduce:animate-none"
           />
-          <span>{checkingText}</span>
+          <span className="block min-w-0 truncate">{checkingText}</span>
         </>
       ),
     };
   } else if (status === 'success') {
     footerNote = {
       key: 'success',
-      content: <span className="text-neutral-900 dark:text-neutral-50">{successText}</span>,
+      content: (
+        <span className="block min-w-0 truncate text-neutral-900 dark:text-neutral-50">
+          {successText}
+        </span>
+      ),
     };
   } else if (noteState.kind === 'error') {
     footerNote = {
       key: `error-${noteState.text ?? ''}`,
-      content: <span>{noteState.text || defaultErrorText}</span>,
+      content: <span className="block min-w-0 truncate">{noteState.text || defaultErrorText}</span>,
       isError: true,
     };
   } else {
     footerNote = {
       key: 'idle',
-      content: <span>{idleText}</span>,
+      content: <span className="block min-w-0 truncate">{idleText}</span>,
     };
   }
 
@@ -417,7 +433,7 @@ export const VerificationCodeInput: React.FC<VerificationCodeInputProps> = ({
           className,
         )}
       >
-        <header className="flex h-10 items-center gap-2 pr-1.5 pl-3">
+        <header className="flex h-9 items-center gap-2 pr-1.5 pl-3 sm:h-10">
           <h3 className="min-w-0 flex-1 truncate text-[13px] font-medium" id={`${uid}-title`}>
             {headerLeft ?? label}
           </h3>
@@ -434,9 +450,9 @@ export const VerificationCodeInput: React.FC<VerificationCodeInputProps> = ({
         <div
           ref={boxRef}
           className={cn(
-            'relative flex h-[88px] items-center justify-center overflow-hidden rounded-[18px] bg-white px-2.5 ring-1 ring-black/[0.08] sm:h-[96px] sm:px-3 dark:bg-neutral-900 dark:ring-white/10',
+            'relative flex h-[76px] items-center justify-center overflow-hidden rounded-[18px] bg-white px-2.5 ring-1 ring-black/[0.08] min-[360px]:h-[82px] min-[420px]:h-[94px] sm:px-3.5 dark:bg-neutral-900 dark:ring-white/10',
             'shadow-[0_1px_2px_rgb(0_0_0/0.04),0_6px_20px_-10px_rgb(0_0_0/0.12)]',
-            'transition-shadow duration-150 has-[input:focus-visible]:ring-2 has-[input:focus-visible]:ring-neutral-900 dark:has-[input:focus-visible]:ring-white',
+            'transition-shadow duration-150 has-[input:focus]:ring-black/[0.14] dark:has-[input:focus]:ring-white/20',
           )}
         >
           <div ref={slotsRef} className="relative flex items-center">
@@ -549,12 +565,12 @@ export const VerificationCodeInput: React.FC<VerificationCodeInputProps> = ({
             id={`${uid}-note`}
             tabIndex={-1}
           >
-            <AnimatePresence initial={false} mode="popLayout">
+            <AnimatePresence initial={false} mode="wait">
               <motion.span
                 key={footerNote.key}
                 animate={FADE_IN}
                 className={cn(
-                  'flex min-w-0 items-center gap-1.5 truncate whitespace-nowrap',
+                  'flex w-full min-w-0 items-center gap-1.5 overflow-hidden',
                   footerNote.isError
                     ? 'text-red-600 dark:text-red-400'
                     : 'text-neutral-600 dark:text-neutral-400',

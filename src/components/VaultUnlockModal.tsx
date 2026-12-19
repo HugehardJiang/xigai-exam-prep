@@ -32,7 +32,7 @@ const VaultUnlockForm: React.FC<{
         autoFocus
         label="8 位私密解锁码"
         headerLeft="输入 8 位解锁码"
-        idleText="输满 8 位后自动在本地浏览器解密校验"
+        idleText="输满 8 位自动在本地解密校验"
         checkingText="本地解密校验中…"
         successLabel="已解锁"
         successText="校验通过，正在进入冲刺资料…"
@@ -60,7 +60,7 @@ export const VaultUnlockModal: React.FC<VaultUnlockModalProps> = ({
           <span>私密资料解锁</span>
         </span>
       }
-      description="输入专属解锁码以在本地解密加载私密冲刺资料"
+      description="输入 8 位专属解锁码，在本地解密冲刺资料"
     >
       {open && <VaultUnlockForm onSubmitPasscode={onSubmitPasscode} />}
     </Dialog>

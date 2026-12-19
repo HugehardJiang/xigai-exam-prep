@@ -188,7 +188,7 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
   };
 
   return (
-    <div className="space-y-4 p-5">
+    <div className="space-y-3.5 p-3.5 sm:space-y-4 sm:p-5">
       {alert && (
         <InlineAlert
           tone={alert.tone}
@@ -259,7 +259,7 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
       )}
 
       {role === 'send' && (
-        <div className="space-y-4">
+        <div className="space-y-3.5 sm:space-y-4">
           <div className="flex items-center justify-between gap-2">
             <Button
               variant="ghost"
@@ -275,14 +275,110 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
             </Badge>
           </div>
 
+          {uploadResult && (
+            <div className="rounded-[22px] bg-[#efefef] p-1 text-neutral-900 dark:bg-[#1c1c1c] dark:text-neutral-50">
+              <div className="flex h-9 items-center justify-between gap-2 pr-2 pl-3 text-xs sm:h-10">
+                <span className="truncate font-medium text-neutral-700 dark:text-neutral-300">
+                  {uploadExpired ? '同步码已失效并从服务器销毁' : '请在另一台设备输入此 6 位同步码'}
+                </span>
+                <span
+                  className={cn(
+                    'bui-mono inline-flex shrink-0 items-center gap-1 font-semibold tabular-nums',
+                    uploadExpired
+                      ? 'text-red-600 dark:text-red-400'
+                      : remainingSec <= 15
+                        ? 'text-amber-600 dark:text-amber-400'
+                        : 'text-emerald-600 dark:text-emerald-400',
+                  )}
+                >
+                  <Clock aria-hidden="true" className="size-3.5" />
+                  {uploadExpired ? '已销毁 0s' : `剩余 ${remainingSec}s`}
+                </span>
+              </div>
+
+              <div className="flex h-[74px] flex-col items-center justify-center rounded-[18px] bg-white px-3 ring-1 ring-black/[0.08] shadow-[0_1px_2px_rgb(0_0_0/0.04),0_6px_20px_-10px_rgb(0_0_0/0.12)] min-[360px]:h-[80px] min-[420px]:h-[94px] sm:px-4 dark:bg-neutral-900 dark:ring-white/10">
+                <div
+                  className="flex items-center justify-center"
+                  aria-label={`同步码 ${uploadResult.code}`}
+                >
+                  {uploadResult.code.split('').map((digit, idx) => (
+                    <React.Fragment key={idx}>
+                      {idx === 3 && (
+                        <span
+                          aria-hidden="true"
+                          className="ml-1 flex w-3 items-center justify-center min-[360px]:ml-[5px] min-[360px]:w-3.5 min-[420px]:ml-1.5 min-[420px]:w-[18px]"
+                        >
+                          <span className="h-px w-2.5 bg-neutral-300 dark:bg-neutral-600" />
+                        </span>
+                      )}
+                      <span
+                        className={cn(
+                          'flex h-[42px] w-[32px] items-center justify-center rounded-[12px] text-[20px] font-medium tabular-nums min-[360px]:h-[46px] min-[360px]:w-[35px] min-[420px]:h-[52px] min-[420px]:w-[44px] min-[420px]:text-[22px]',
+                          idx > 0 && 'ml-1 min-[360px]:ml-[5px] min-[420px]:ml-1.5',
+                          uploadExpired
+                            ? 'bg-neutral-900/[0.04] text-neutral-400 line-through dark:bg-white/[0.04] dark:text-neutral-600'
+                            : 'bg-neutral-900/[0.055] text-neutral-950 ring-1 ring-neutral-900/[0.08] dark:bg-white/[0.08] dark:text-neutral-50 dark:ring-white/10',
+                        )}
+                      >
+                        {digit}
+                      </span>
+                    </React.Fragment>
+                  ))}
+                </div>
+              </div>
+
+              <div className="flex h-9 items-center justify-between gap-2 pr-1.5 pl-3 text-[11px] text-neutral-500 dark:text-neutral-400">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <span className="truncate">
+                    {(uploadResult.compressedBytes / 1024).toFixed(1)} KiB · 阅后即焚
+                  </span>
+                  <div className="h-1 max-w-[90px] flex-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
+                    <div
+                      className={cn(
+                        'h-full rounded-full transition-all duration-200',
+                        uploadExpired
+                          ? 'bg-red-500'
+                          : remainingSec <= 15
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500',
+                      )}
+                      style={{ width: `${progressPct}%` }}
+                    />
+                  </div>
+                </div>
+
+                {!uploadExpired && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={handleCopyCode}
+                    className="h-7 shrink-0 px-2 text-xs text-neutral-800 dark:text-neutral-200"
+                  >
+                    {copied ? (
+                      <>
+                        <Check aria-hidden="true" className="size-3.5 text-emerald-600" />
+                        <span>已复制</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy aria-hidden="true" className="size-3.5" />
+                        <span>复制</span>
+                      </>
+                    )}
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
+
           <Card radius="2xl" surface="subtle">
-            <CardHeader className="pb-3">
+            <CardHeader className="p-3.5 pb-2.5 sm:p-5 sm:pb-3">
               <CardTitle className="text-sm">本机学习进度摘要</CardTitle>
               <CardDescription className="text-xs">
                 系统将生成当前有效期内的唯一 6 位数字同步码，有效期内不与他人冲突。
               </CardDescription>
             </CardHeader>
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-3.5 px-3.5 pb-3.5 pt-0 sm:space-y-4 sm:px-5 sm:pb-5">
               <div className="grid grid-cols-3 divide-x divide-zinc-200 rounded-xl border border-zinc-200 bg-white py-2.5 text-center dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950">
                 <div>
                   <div className="text-sm font-semibold text-zinc-950 tabular-nums dark:text-zinc-50">
@@ -303,104 +399,6 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
                   <div className="text-[11px] text-zinc-500 dark:text-zinc-400">自定义笔记</div>
                 </div>
               </div>
-
-              {uploadResult && (
-                <div className="rounded-[22px] bg-[#efefef] p-1 text-neutral-900 dark:bg-[#1c1c1c] dark:text-neutral-50">
-                  <div className="flex h-10 items-center justify-between gap-2 pr-2 pl-3 text-xs">
-                    <span className="truncate font-medium text-neutral-700 dark:text-neutral-300">
-                      {uploadExpired
-                        ? '同步码已失效并从服务器销毁'
-                        : '请在另一台设备输入此 6 位同步码'}
-                    </span>
-                    <span
-                      className={cn(
-                        'bui-mono inline-flex shrink-0 items-center gap-1 font-semibold tabular-nums',
-                        uploadExpired
-                          ? 'text-red-600 dark:text-red-400'
-                          : remainingSec <= 15
-                            ? 'text-amber-600 dark:text-amber-400'
-                            : 'text-emerald-600 dark:text-emerald-400',
-                      )}
-                    >
-                      <Clock aria-hidden="true" className="size-3.5" />
-                      {uploadExpired ? '已销毁 0s' : `剩余 ${remainingSec}s`}
-                    </span>
-                  </div>
-
-                  <div className="flex h-[96px] flex-col items-center justify-center rounded-[18px] bg-white px-3 ring-1 ring-black/[0.08] shadow-[0_1px_2px_rgb(0_0_0/0.04),0_6px_20px_-10px_rgb(0_0_0/0.12)] dark:bg-neutral-900 dark:ring-white/10">
-                    <div
-                      className="flex items-center justify-center"
-                      aria-label={`同步码 ${uploadResult.code}`}
-                    >
-                      {uploadResult.code.split('').map((digit, idx) => (
-                        <React.Fragment key={idx}>
-                          {idx === 3 && (
-                            <span
-                              aria-hidden="true"
-                              className="mx-1.5 flex w-3 items-center justify-center"
-                            >
-                              <span className="h-px w-2.5 bg-neutral-300 dark:bg-neutral-600" />
-                            </span>
-                          )}
-                          <span
-                            className={cn(
-                              'flex h-[52px] w-[38px] items-center justify-center rounded-[12px] text-[22px] font-medium tabular-nums min-[400px]:w-[44px]',
-                              idx > 0 && idx !== 3 && 'ml-1.5',
-                              uploadExpired
-                                ? 'bg-neutral-900/[0.04] text-neutral-400 line-through dark:bg-white/[0.04] dark:text-neutral-600'
-                                : 'bg-neutral-900/[0.04] text-neutral-900 dark:bg-white/[0.06] dark:text-neutral-50',
-                            )}
-                          >
-                            {digit}
-                          </span>
-                        </React.Fragment>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="flex h-9 items-center justify-between gap-2 pr-1.5 pl-3 text-[11px] text-neutral-500 dark:text-neutral-400">
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <span className="truncate">
-                        {(uploadResult.compressedBytes / 1024).toFixed(1)} KiB · 阅后即焚
-                      </span>
-                      <div className="h-1 max-w-[90px] flex-1 overflow-hidden rounded-full bg-black/10 dark:bg-white/10">
-                        <div
-                          className={cn(
-                            'h-full rounded-full transition-all duration-200',
-                            uploadExpired
-                              ? 'bg-red-500'
-                              : remainingSec <= 15
-                                ? 'bg-amber-500'
-                                : 'bg-emerald-500',
-                          )}
-                          style={{ width: `${progressPct}%` }}
-                        />
-                      </div>
-                    </div>
-
-                    {!uploadExpired && (
-                      <Button
-                        variant="ghost"
-                        size="sm"
-                        onClick={handleCopyCode}
-                        className="h-7 shrink-0 px-2 text-xs text-neutral-800 dark:text-neutral-200"
-                      >
-                        {copied ? (
-                          <>
-                            <Check aria-hidden="true" className="size-3.5 text-emerald-600" />
-                            <span>已复制</span>
-                          </>
-                        ) : (
-                          <>
-                            <Copy aria-hidden="true" className="size-3.5" />
-                            <span>复制</span>
-                          </>
-                        )}
-                      </Button>
-                    )}
-                  </div>
-                </div>
-              )}
 
               <Button
                 size="sm"
@@ -427,7 +425,7 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
       )}
 
       {role === 'receive' && (
-        <div className="space-y-4">
+        <div className="space-y-3.5 sm:space-y-4">
           <div className="flex items-center justify-between gap-2">
             <Button
               variant="ghost"
@@ -448,7 +446,7 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
             autoFocus
             label="6 位数字同步码"
             headerLeft="输入发送端 6 位同步码"
-            idleText="输满 6 位自动拉取云端进度，接收后服务器立即销毁"
+            idleText="输满 6 位自动拉取进度，接收后云端即刻销毁"
             checkingText="正在从云端拉取并校验…"
             successLabel="同步成功"
             successText="云端临时进度已销毁并同步至本机"
@@ -459,7 +457,7 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
           />
 
           {receivedSummary ? (
-            <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-4 text-center dark:border-emerald-500/30 dark:bg-emerald-500/10">
+            <div className="space-y-3 rounded-2xl border border-emerald-200 bg-emerald-50/60 p-3.5 text-center sm:p-4 dark:border-emerald-500/30 dark:bg-emerald-500/10">
               <div className="text-xs font-medium text-emerald-800 dark:text-emerald-200">
                 已恢复 {receivedSummary.recordCount} 题记录 · {receivedSummary.examCount} 次模考 ·{' '}
                 {receivedSummary.noteCount} 节自定义笔记
@@ -469,14 +467,14 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
               </Button>
             </div>
           ) : (
-            <p className="px-1 text-center text-[11px] text-zinc-500 dark:text-zinc-400">
-              提示：接收成功后将使用云端数据覆盖当前浏览器的学习进度与自定义笔记。
+            <p className="px-1 text-center text-[11px] leading-relaxed text-zinc-500 dark:text-zinc-400">
+              提示：接收成功后将覆盖本机学习进度与自定义笔记。
             </p>
           )}
         </div>
       )}
 
-      {onBackToSettings && (
+      {onBackToSettings && role === 'choose' && (
         <div className="flex items-center justify-end border-t border-zinc-200 pt-3 dark:border-zinc-800">
           <Button
             variant="ghost"
@@ -500,10 +498,10 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({ open, onClose, .
       onClose={onClose}
       size="md"
       title="跨设备云端同步"
-      description="6 位临时同步码 · 60 秒后或接收完成自动永久销毁"
+      description="6 位临时同步码 · 接收后或 60 秒到期即刻销毁"
       headerExtra={
         <Badge variant="outline" size="sm">
-          60秒阅后即焚
+          60 秒阅后即焚
         </Badge>
       }
     >

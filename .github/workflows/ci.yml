@@ -28,6 +28,7 @@ jobs:
       - run: npm run format:check
       - run: npm test
       - run: npm run build
+      - run: npm run build:singlefile
       - run: python3 -m unittest scripts/test_data_integrity.py
       - run: python3 -m unittest scripts/test_telemetry_engine.py
       - run: python3 -m unittest scripts/test_sync_engine.py

@@ -41,7 +41,7 @@ export const buttonVariants = cva(
 );
 
 export const badgeVariants = cva(
-  'inline-flex items-center gap-1 rounded-full font-medium tabular-nums transition-colors duration-150 ease-out',
+  'inline-flex shrink-0 items-center gap-1 whitespace-nowrap rounded-full font-medium tabular-nums transition-colors duration-150 ease-out',
   {
     variants: {
       variant: {

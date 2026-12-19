@@ -7,6 +7,7 @@ import {
   getLocalDateKey,
   getWrongBookCooldownRemainingMs,
   isDueForEbbinghaus,
+  loadCommunityPromptSeen,
   loadFontScale,
   loadOnboardingSeen,
   loadRecords,
@@ -15,6 +16,7 @@ import {
   loadZenMode,
   onStorageError,
   recordDailyActivity,
+  saveCommunityPromptSeen,
   saveFontScale,
   saveOnboardingSeen,
   saveRecords,
@@ -267,5 +269,11 @@ describe('storage domain logic', () => {
     expect(loadOnboardingSeen()).toBe(true);
     saveOnboardingSeen(false);
     expect(loadOnboardingSeen()).toBe(false);
+
+    expect(loadCommunityPromptSeen()).toBe(false);
+    saveCommunityPromptSeen(true);
+    expect(loadCommunityPromptSeen()).toBe(true);
+    saveCommunityPromptSeen(false);
+    expect(loadCommunityPromptSeen()).toBe(false);
   });
 });

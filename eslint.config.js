@@ -6,7 +6,7 @@ import tseslint from 'typescript-eslint';
 
 export default tseslint.config(
   {
-    ignores: ['dist', 'node_modules', '.venv', 'release-out', 'release-artifacts', 'docs', 'raw_sources'],
+    ignores: ['dist', 'dist-single', 'node_modules', '.venv', 'release-out', 'release-artifacts', 'docs', 'raw_sources'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,
@@ -31,6 +31,9 @@ export default tseslint.config(
         URL: 'readonly',
         Response: 'readonly',
         Promise: 'readonly',
+        AbortController: 'readonly',
+        setTimeout: 'readonly',
+        clearTimeout: 'readonly',
       },
     },
   },

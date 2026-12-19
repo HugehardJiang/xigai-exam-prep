@@ -35,12 +35,14 @@ import {
   type DailyStats,
   EBBINGHAUS_INTERVALS_MS,
   type FontScale,
+  QQ_GROUP_NUMBER,
   STORAGE_KEYS,
   applyAnswerRecord,
   clearVaultKey,
   isDueForEbbinghaus,
   loadActiveBank,
   loadAutoAdvance,
+  loadCommunityPromptSeen,
   loadCustomNotes,
   loadDailyStats,
   loadDedupeEnabled,
@@ -63,6 +65,7 @@ import {
   recordDailyActivity,
   saveActiveBank,
   saveAutoAdvance,
+  saveCommunityPromptSeen,
   saveCustomNotes,
   saveDailyStats,
   saveDedupeEnabled,
@@ -86,6 +89,7 @@ import {
 import { decryptVaultWithPasscode, decryptVaultWithRawKey } from './utils/vaultCrypto';
 import { BackupModal } from './components/BackupModal';
 import { CloudSyncModal } from './components/CloudSyncModal';
+import { CommunityModal } from './components/CommunityModal';
 import { BuugooLogo, Drawer, StatusPill } from './components/bui';
 import { ConfettiBurst } from './components/ConfettiBurst';
 import { HeaderToolsPopover, LeftFocusDock } from './components/FocusToolsDock';
@@ -260,6 +264,8 @@ export default function App() {
   const [vaultData, setVaultData] = useState<VaultPayload | null>(null);
   const [vaultModalOpen, setVaultModalOpen] = useState(false);
   const [cloudSyncModalOpen, setCloudSyncModalOpen] = useState(false);
+  const [communitySeen, setCommunitySeen] = useState<boolean>(() => loadCommunityPromptSeen());
+  const [communityManualOpen, setCommunityManualOpen] = useState(false);
 
   useEffect(() => {
     if (!VAULT_ENABLED) return;
@@ -1184,6 +1190,34 @@ export default function App() {
     setBackupModalOpen(true);
   }, []);
 
+  const communityAutoOpen =
+    !communitySeen &&
+    !showSplash &&
+    !onboardingOpen &&
+    !setupModalOpen &&
+    !vaultModalOpen &&
+    !backupModalOpen &&
+    !cloudSyncModalOpen &&
+    !searchModalOpen &&
+    getQueryParam('tour') !== '1';
+
+  const communityModalOpen = communityManualOpen || communityAutoOpen;
+
+  const handlePersistCommunitySeen = useCallback(() => {
+    saveCommunityPromptSeen(true);
+  }, []);
+
+  const handleCloseCommunityModal = useCallback(() => {
+    saveCommunityPromptSeen(true);
+    setCommunitySeen(true);
+    setCommunityManualOpen(false);
+  }, []);
+
+  const handleOpenCommunityModal = useCallback(() => {
+    playSoftClick(soundEnabled);
+    setCommunityManualOpen(true);
+  }, [soundEnabled]);
+
   const handleLockVault = useCallback(() => {
     clearVaultKey();
     setVaultData(null);
@@ -1425,9 +1459,25 @@ export default function App() {
               </div>
             )}
 
-            <footer className="mx-auto mt-10 flex max-w-[1380px] items-center justify-center gap-2 border-t border-black/[0.06] px-4 pt-6 text-xs text-zinc-400 sm:px-6 dark:border-white/[0.08] dark:text-zinc-500">
-              <BuugooLogo size={15} />
-              <span>布谷 · 习概备考通 · 离线优先本地存储</span>
+            <footer className="mx-auto mt-10 flex max-w-[1380px] flex-col items-center justify-center gap-1.5 border-t border-black/[0.06] px-4 pt-6 text-xs text-zinc-400 sm:flex-row sm:gap-3 sm:px-6 dark:border-white/[0.08] dark:text-zinc-500">
+              <div className="flex items-center gap-2">
+                <BuugooLogo size={15} />
+                <span>布谷 · 习概备考通 · 离线优先本地存储</span>
+              </div>
+              <span
+                aria-hidden="true"
+                className="hidden text-zinc-300 sm:inline dark:text-zinc-700"
+              >
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={handleOpenCommunityModal}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-zinc-500 transition-colors duration-150 hover:bg-zinc-100 hover:text-zinc-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:text-zinc-400 dark:hover:bg-zinc-900 dark:hover:text-zinc-100"
+              >
+                <span>QQ 交流群：</span>
+                <span className="bui-mono font-medium tabular-nums">{QQ_GROUP_NUMBER}</span>
+              </button>
             </footer>
           </main>
 
@@ -1526,6 +1576,13 @@ export default function App() {
             onSubmitPasscode={handleUnlockVault}
           />
         )}
+
+        <CommunityModal
+          open={communityModalOpen}
+          onClose={handleCloseCommunityModal}
+          onPersistSeen={handlePersistCommunitySeen}
+          onNotify={notify}
+        />
 
         <ConfettiBurst trigger={confettiTrigger} />
 

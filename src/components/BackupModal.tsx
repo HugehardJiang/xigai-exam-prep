@@ -221,12 +221,12 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
   };
 
   const tabItems = [
-    { id: 'backup', title: '进度备份与恢复' },
-    { id: 'notes', title: '背诵知识点编辑 / 导入' },
+    { id: 'backup', title: '进度备份与同步' },
+    { id: 'notes', title: '知识点编辑' },
   ];
 
   return (
-    <div className="space-y-5 p-5">
+    <div className="space-y-3.5 p-3.5 sm:space-y-4 sm:p-5">
       <SmoothTabs
         items={tabItems}
         value={tab}
@@ -250,14 +250,14 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
         <div className="space-y-4">
           {onOpenCloudSync && (
             <Card radius="2xl" surface="subtle">
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6">
-                <div className="min-w-0 flex-1 space-y-1">
-                  <div className="flex items-center gap-2">
+              <CardContent className="flex flex-col items-stretch gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+                <div className="min-w-0 space-y-1">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
                       跨设备云端同步
                     </span>
                     <Badge variant="outline" size="sm">
-                      60秒阅后即焚
+                      60 秒阅后即焚
                     </Badge>
                   </div>
                   <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
@@ -265,7 +265,11 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
                     分钟到期后云端永久删除。
                   </p>
                 </div>
-                <Button size="sm" onClick={onOpenCloudSync} className="shrink-0 gap-1.5">
+                <Button
+                  size="sm"
+                  onClick={onOpenCloudSync}
+                  className="w-full shrink-0 gap-1.5 sm:w-auto"
+                >
                   <Cloud aria-hidden="true" className="size-3.5" />
                   <span>打开云端同步</span>
                 </Button>
@@ -275,14 +279,14 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
 
           {/* JSON Export / Import Card */}
           <Card radius="2xl" surface="subtle">
-            <CardHeader className="pb-3">
+            <CardHeader className="p-3.5 pb-2.5 sm:p-5 sm:pb-3">
               <CardTitle className="text-sm">导出 / 导入学习进度 JSON</CardTitle>
               <CardDescription className="text-xs leading-relaxed">
                 包含刷题记录、错题本、艾宾浩斯复习计划、收藏与模考历史。建议定期导出备份以防清理浏览器缓存丢失数据。
               </CardDescription>
             </CardHeader>
 
-            <CardContent className="space-y-4">
+            <CardContent className="space-y-3.5 px-3.5 pb-3.5 pt-0 sm:space-y-4 sm:px-5 sm:pb-5">
               <div className="grid grid-cols-3 divide-x divide-zinc-200 rounded-xl border border-zinc-200 bg-white py-2.5 text-center dark:divide-zinc-800 dark:border-zinc-800 dark:bg-zinc-950">
                 <div>
                   <div className="text-sm font-semibold text-zinc-950 tabular-nums dark:text-zinc-50">
@@ -304,8 +308,8 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
                 </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2.5">
-                <Button size="sm" onClick={handleExportProgress}>
+              <div className="grid grid-cols-1 gap-2 sm:flex sm:flex-wrap sm:items-center sm:gap-2.5">
+                <Button size="sm" onClick={handleExportProgress} className="w-full sm:w-auto">
                   <Download aria-hidden="true" className="size-3.5" />
                   <span>导出完整进度备份 (.json)</span>
                 </Button>
@@ -313,7 +317,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
                 <label
                   className={cn(
                     buttonVariants({ variant: 'outline', size: 'sm' }),
-                    'cursor-pointer focus-within:ring-2 focus-within:ring-zinc-400 focus-within:ring-offset-2 focus-within:ring-offset-white dark:focus-within:ring-zinc-500 dark:focus-within:ring-offset-zinc-950',
+                    'w-full cursor-pointer focus-within:ring-2 focus-within:ring-zinc-400 focus-within:ring-offset-2 focus-within:ring-offset-white sm:w-auto dark:focus-within:ring-zinc-500 dark:focus-within:ring-offset-zinc-950',
                   )}
                 >
                   <FileUp aria-hidden="true" className="size-3.5" />
@@ -331,7 +335,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
 
           {/* Anonymous Telemetry Preference Card */}
           <Card radius="2xl" surface="subtle">
-            <CardContent className="flex items-center justify-between gap-4 p-4 sm:px-6">
+            <CardContent className="flex items-start justify-between gap-3.5 p-3.5 sm:items-center sm:p-5">
               <div className="min-w-0 space-y-1">
                 <label
                   htmlFor={telemetrySwitchId}
@@ -343,19 +347,21 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
                   仅匿名汇总内置题目首答正误与耗时用于计算全站正确率与易错选项，不包含任何个人身份信息。
                 </p>
               </div>
-              <SwitchPill
-                id={telemetrySwitchId}
-                checked={telemetryEnabled}
-                onCheckedChange={() => onToggleTelemetry()}
-              />
+              <div className="mt-0.5 shrink-0 sm:mt-0">
+                <SwitchPill
+                  id={telemetrySwitchId}
+                  checked={telemetryEnabled}
+                  onCheckedChange={() => onToggleTelemetry()}
+                />
+              </div>
             </CardContent>
           </Card>
 
           {/* Onboarding Replay Card */}
           {onRestartOnboarding && (
             <Card radius="2xl" surface="subtle">
-              <CardContent className="flex flex-wrap items-center justify-between gap-3 p-4 sm:px-6">
-                <div className="min-w-0 flex-1 space-y-1">
+              <CardContent className="flex flex-col items-stretch gap-3 p-3.5 sm:flex-row sm:items-center sm:justify-between sm:p-5">
+                <div className="min-w-0 space-y-1">
                   <div className="text-sm font-semibold text-zinc-950 dark:text-zinc-50">
                     新手指引教程
                   </div>
@@ -367,7 +373,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
                   variant="outline"
                   size="sm"
                   onClick={onRestartOnboarding}
-                  className="shrink-0 gap-1.5"
+                  className="w-full shrink-0 gap-1.5 sm:w-auto"
                 >
                   <Compass aria-hidden="true" className="size-3.5" />
                   <span>再次开始新手教程</span>
@@ -381,7 +387,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
             radius="2xl"
             className="border-rose-200 bg-rose-50/40 dark:border-rose-500/25 dark:bg-rose-500/5"
           >
-            <CardHeader className="pb-3">
+            <CardHeader className="p-3.5 pb-2.5 sm:p-5 sm:pb-3">
               <CardTitle className="text-sm text-rose-700 dark:text-rose-300">
                 清空本地学习数据
               </CardTitle>
@@ -390,7 +396,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
               </CardDescription>
             </CardHeader>
 
-            <CardContent>
+            <CardContent className="px-3.5 pb-3.5 pt-0 sm:px-5 sm:pb-5">
               <HoldButton
                 variant="danger"
                 holdDuration={1200}
@@ -405,7 +411,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
                   });
                   onNotify('已清空全部学习进度');
                 }}
-                className="h-9 text-xs"
+                className="h-9 w-full text-xs sm:w-auto"
               >
                 长按重置全部学习记录
               </HoldButton>
@@ -414,13 +420,13 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
         </div>
       ) : (
         <div className="space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center sm:justify-between">
             <select
               aria-label="选择要编辑的小节"
               value={selectedSecId}
               onChange={(e) => handleSelectSection(e.target.value)}
               className={cn(
-                'h-8 max-w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100',
+                'h-8 w-full max-w-full rounded-lg border border-zinc-200 bg-white px-3 text-xs font-medium text-zinc-900 sm:w-auto sm:max-w-[320px] dark:border-zinc-800 dark:bg-zinc-950 dark:text-zinc-100',
                 FOCUS_RING,
               )}
             >
@@ -431,11 +437,11 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
               ))}
             </select>
 
-            <div className="flex items-center gap-2">
+            <div className="grid grid-cols-2 gap-2 sm:flex sm:items-center">
               <label
                 className={cn(
                   buttonVariants({ variant: 'outline', size: 'sm' }),
-                  'cursor-pointer focus-within:ring-2 focus-within:ring-zinc-400 focus-within:ring-offset-2 focus-within:ring-offset-white dark:focus-within:ring-zinc-500 dark:focus-within:ring-offset-zinc-950',
+                  'w-full cursor-pointer focus-within:ring-2 focus-within:ring-zinc-400 focus-within:ring-offset-2 focus-within:ring-offset-white sm:w-auto dark:focus-within:ring-zinc-500 dark:focus-within:ring-offset-zinc-950',
                 )}
               >
                 <FileUp aria-hidden="true" className="size-3.5" />
@@ -451,6 +457,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
               <Button
                 variant="outline"
                 size="sm"
+                className="w-full sm:w-auto"
                 onClick={() => {
                   onResetCustomNotes();
                   setStatusAlert({
@@ -494,7 +501,7 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
           />
 
           <div className="flex justify-end">
-            <Button size="sm" onClick={handleSaveMarkdown}>
+            <Button size="sm" onClick={handleSaveMarkdown} className="w-full sm:w-auto">
               <Save aria-hidden="true" className="size-3.5" />
               <span>保存本节笔记</span>
             </Button>
@@ -512,7 +519,7 @@ export const BackupModal: React.FC<BackupModalProps> = ({ open, onClose, ...rest
       onClose={onClose}
       size="lg"
       title="数据备份与知识点管理"
-      description="所有学习进度保存在本地浏览器 localStorage（xigai_prep_v1_*）"
+      description="学习进度与自定义笔记默认保存在当前设备本地"
       headerExtra={
         <Badge variant="outline" size="sm" className="bui-mono">
           v{__APP_VERSION__}

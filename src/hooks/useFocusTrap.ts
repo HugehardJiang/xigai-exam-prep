@@ -44,9 +44,9 @@ export function useFocusTrap(
       if (container.contains(document.activeElement)) return;
       const items = getFocusable();
       if (items.length > 0) {
-        items[0].focus();
+        items[0].focus({ preventScroll: true });
       } else {
-        container.focus();
+        container.focus({ preventScroll: true });
       }
     }, 20);
 
@@ -73,11 +73,11 @@ export function useFocusTrap(
       if (e.shiftKey) {
         if (!current || current === first || !containerRef.current?.contains(current)) {
           e.preventDefault();
-          last.focus();
+          last.focus({ preventScroll: true });
         }
       } else if (!current || current === last || !containerRef.current?.contains(current)) {
         e.preventDefault();
-        first.focus();
+        first.focus({ preventScroll: true });
       }
     };
 
@@ -86,7 +86,7 @@ export function useFocusTrap(
       window.clearTimeout(focusTimer);
       window.removeEventListener('keydown', handleKeyDown);
       if (previousFocused && typeof previousFocused.focus === 'function') {
-        previousFocused.focus();
+        previousFocused.focus({ preventScroll: true });
       }
     };
   }, [active, containerRef]);
