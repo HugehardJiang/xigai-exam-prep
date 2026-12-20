@@ -34,7 +34,10 @@ export const STORAGE_KEYS = {
   WRONG_BOOK_MODE: 'xigai_wrong_book_mode_v1',
   COMMUNITY_PROMPT_SEEN: 'xigai_prep_v1_qq_group_1140860209_seen',
   MOCK_PRIORITY_MODE: 'xigai_prep_v1_mock_priority_mode',
+  MIGRATION_NOTICE_SEEN: 'xigai_prep_v1_migration_sz_seen',
 } as const;
+
+export const NEW_SIZHENG_URL = 'https://sz.buugoo.com/';
 
 export const QQ_GROUP_NUMBER = '1140860209';
 
@@ -775,4 +778,16 @@ export function loadMockPriorityMode(): boolean {
 
 export function saveMockPriorityMode(enabled: boolean): void {
   safeSetString(STORAGE_KEYS.MOCK_PRIORITY_MODE, enabled ? 'true' : 'false');
+}
+
+export function loadMigrationNoticeSeen(): boolean {
+  try {
+    return localStorage.getItem(STORAGE_KEYS.MIGRATION_NOTICE_SEEN) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function saveMigrationNoticeSeen(seen: boolean): void {
+  safeSetString(STORAGE_KEYS.MIGRATION_NOTICE_SEEN, seen ? '1' : '0');
 }

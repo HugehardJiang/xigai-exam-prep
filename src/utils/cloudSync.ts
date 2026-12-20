@@ -1,6 +1,18 @@
 import type { BackupPayload } from '../types';
 import { validateAndParseBackup } from './storage';
 
+export const DEFAULT_SYNC_TTL_SEC = 600;
+
+export function formatSyncCountdown(sec: number): string {
+  const safe = Math.max(0, Math.floor(sec));
+  if (safe >= 60) {
+    const m = Math.floor(safe / 60);
+    const s = safe % 60;
+    return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
+  return `${safe}s`;
+}
+
 export class CloudSyncError extends Error {
   readonly code: string;
   readonly retryAfterSec?: number;
@@ -88,8 +100,11 @@ export async function uploadCloudSync(payload: BackupPayload): Promise<CloudSync
 
   return {
     code: data.code,
-    ttlSec: typeof data.ttlSec === 'number' ? data.ttlSec : 60,
-    expiresAt: typeof data.expiresAt === 'number' ? data.expiresAt : Date.now() + 60_000,
+    ttlSec: typeof data.ttlSec === 'number' ? data.ttlSec : DEFAULT_SYNC_TTL_SEC,
+    expiresAt:
+      typeof data.expiresAt === 'number'
+        ? data.expiresAt
+        : Date.now() + DEFAULT_SYNC_TTL_SEC * 1000,
     compressedBytes: typeof data.compressedBytes === 'number' ? data.compressedBytes : 0,
     recordCount:
       typeof data.recordCount === 'number' ? data.recordCount : Object.keys(payload.records).length,

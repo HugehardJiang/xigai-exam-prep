@@ -257,11 +257,11 @@ const BackupModalContent: React.FC<Omit<BackupModalProps, 'open' | 'onClose'>> =
                       跨设备云端同步
                     </span>
                     <Badge variant="outline" size="sm">
-                      60 秒阅后即焚
+                      10 分钟阅后即焚
                     </Badge>
                   </div>
                   <p className="text-xs leading-relaxed text-zinc-500 dark:text-zinc-400">
-                    用 6 位随机同步码在手机 / 平板 / 电脑间互传进度，接收成功或 1
+                    用 6 位随机同步码在手机 / 平板 / 电脑间互传进度，接收成功或 10
                     分钟到期后云端永久删除。
                   </p>
                 </div>

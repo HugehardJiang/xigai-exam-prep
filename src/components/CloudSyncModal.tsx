@@ -15,6 +15,7 @@ import {
   CloudSyncError,
   type CloudSyncUploadResult,
   downloadCloudSync,
+  formatSyncCountdown,
   uploadCloudSync,
 } from '../utils/cloudSync';
 import { buildBackupPayload } from '../utils/storage';
@@ -126,7 +127,9 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
       const result = await uploadCloudSync(payload);
       setNowTs(Date.now());
       setUploadResult(result);
-      onNotify(`已生成 6 位同步码 ${result.code}，60 秒内有效`);
+      onNotify(
+        `已生成 6 位同步码 ${result.code}，${Math.max(1, Math.round(result.ttlSec / 60))} 分钟内有效`,
+      );
     } catch (err) {
       if (err instanceof CloudSyncError) {
         if (err.retryAfterSec && err.retryAfterSec > 0) {
@@ -251,8 +254,8 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
             />
             <span>
               本机待同步：{Object.keys(records).length} 题记录、{wrongCount} 题错题、
-              {examHistory.length} 次模考。云端仅暂存 60
-              秒且接收后立即永久删除，不占用长期存储资源。
+              {examHistory.length} 次模考。云端仅暂存 10
+              分钟且接收后立即永久删除，不占用长期存储资源。
             </span>
           </div>
         </div>
@@ -286,13 +289,13 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
                     'bui-mono inline-flex shrink-0 items-center gap-1 font-semibold tabular-nums',
                     uploadExpired
                       ? 'text-red-600 dark:text-red-400'
-                      : remainingSec <= 15
+                      : remainingSec <= 60
                         ? 'text-amber-600 dark:text-amber-400'
                         : 'text-emerald-600 dark:text-emerald-400',
                   )}
                 >
                   <Clock aria-hidden="true" className="size-3.5" />
-                  {uploadExpired ? '已销毁 0s' : `剩余 ${remainingSec}s`}
+                  {uploadExpired ? '已销毁 0s' : `剩余 ${formatSyncCountdown(remainingSec)}`}
                 </span>
               </div>
 
@@ -338,7 +341,7 @@ const CloudSyncContent: React.FC<Omit<CloudSyncModalProps, 'open'>> = ({
                         'h-full rounded-full transition-all duration-200',
                         uploadExpired
                           ? 'bg-red-500'
-                          : remainingSec <= 15
+                          : remainingSec <= 60
                             ? 'bg-amber-500'
                             : 'bg-emerald-500',
                       )}
@@ -498,10 +501,10 @@ export const CloudSyncModal: React.FC<CloudSyncModalProps> = ({ open, onClose, .
       onClose={onClose}
       size="md"
       title="跨设备云端同步"
-      description="6 位临时同步码 · 接收后或 60 秒到期即刻销毁"
+      description="6 位临时同步码 · 接收后或 10 分钟到期即刻销毁"
       headerExtra={
         <Badge variant="outline" size="sm">
-          60 秒阅后即焚
+          10 分钟阅后即焚
         </Badge>
       }
     >

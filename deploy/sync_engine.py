@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Ephemeral 6-digit cross-device cloud sync engine with multi-layer anti-abuse.
 
-Provides 60-second TTL, burn-on-read progress transfer with strict BackupPayload
+Provides 10-minute TTL, burn-on-read progress transfer with strict BackupPayload
 schema sanitization, Redis multi-worker coordination (plus in-memory fallback),
 and adaptive brute-force / spray circuit breaking.
 """
@@ -49,11 +49,11 @@ class SyncValidationError(ValueError):
 
 @dataclasses.dataclass(frozen=True)
 class SyncConfig:
-    ttl_sec: int = 60
+    ttl_sec: int = 600
     max_raw_bytes: int = 512 * 1024
     max_compressed_bytes: int = 128 * 1024
-    max_active_slots: int = 256
-    max_total_bytes: int = 16 * 1024 * 1024
+    max_active_slots: int = 512
+    max_total_bytes: int = 32 * 1024 * 1024
     upload_min_interval_sec: int = 5
     upload_limit_per_min: int = 3
     upload_limit_per_hour: int = 15
@@ -72,10 +72,10 @@ class SyncConfig:
             or secrets.token_hex(16)
         )
         return cls(
-            ttl_sec=max(10, int(os.environ.get("SYNC_TTL_SEC", "60") or 60)),
-            max_active_slots=max(16, int(os.environ.get("SYNC_MAX_SLOTS", "256") or 256)),
+            ttl_sec=max(10, int(os.environ.get("SYNC_TTL_SEC", "600") or 600)),
+            max_active_slots=max(16, int(os.environ.get("SYNC_MAX_SLOTS", "512") or 512)),
             max_total_bytes=max(
-                512 * 1024, int(os.environ.get("SYNC_MAX_TOTAL_BYTES", str(16 * 1024 * 1024)) or 16 * 1024 * 1024)
+                512 * 1024, int(os.environ.get("SYNC_MAX_TOTAL_BYTES", str(32 * 1024 * 1024)) or 32 * 1024 * 1024)
             ),
             salt=salt,
         )

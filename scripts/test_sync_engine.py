@@ -123,6 +123,37 @@ class SyncEngineTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(st_dl, 404)
         self.assertFalse(dl["ok"])
 
+    async def test_default_ttl_is_ten_minutes(self) -> None:
+        self.assertEqual(SyncConfig().ttl_sec, 600)
+        old_env = os.environ.pop("SYNC_TTL_SEC", None)
+        try:
+            env_cfg = SyncConfig.from_env()
+            self.assertEqual(env_cfg.ttl_sec, 600)
+        finally:
+            if old_env is not None:
+                os.environ["SYNC_TTL_SEC"] = old_env
+
+        clock = FakeClock()
+        svc = self._service(clock)
+        st, up = await svc.upload(make_backup_bytes(), "203.0.113.12")
+        self.assertEqual(st, 201)
+        self.assertEqual(up["ttlSec"], 600)
+        code = up["code"]
+
+        clock.advance(590.0)
+        self.assertEqual(await svc.purge_expired(), 0)
+        st_ok, dl_ok = await svc.download(json.dumps({"code": code}).encode("utf-8"), "198.51.100.12")
+        self.assertEqual(st_ok, 200)
+        self.assertTrue(dl_ok["ok"])
+
+        clock.advance(10.0)
+        st2, up2 = await svc.upload(make_backup_bytes(), "203.0.113.13")
+        self.assertEqual(st2, 201)
+        clock.advance(600.5)
+        self.assertEqual(await svc.purge_expired(), 1)
+        st_exp, _ = await svc.download(json.dumps({"code": up2["code"]}).encode("utf-8"), "198.51.100.13")
+        self.assertEqual(st_exp, 404)
+
     def test_sanitize_whitelist_rejects_bad_and_strips_extra_fields(self) -> None:
         with self.assertRaises(SyncValidationError):
             sanitize_backup_payload(b"{not-json")

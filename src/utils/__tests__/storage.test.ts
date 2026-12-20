@@ -9,6 +9,7 @@ import {
   isDueForEbbinghaus,
   loadCommunityPromptSeen,
   loadFontScale,
+  loadMigrationNoticeSeen,
   loadMockPriorityMode,
   loadOnboardingSeen,
   loadRecords,
@@ -19,6 +20,7 @@ import {
   recordDailyActivity,
   saveCommunityPromptSeen,
   saveFontScale,
+  saveMigrationNoticeSeen,
   saveMockPriorityMode,
   saveOnboardingSeen,
   saveRecords,
@@ -283,5 +285,11 @@ describe('storage domain logic', () => {
     expect(loadMockPriorityMode()).toBe(false);
     saveMockPriorityMode(true);
     expect(loadMockPriorityMode()).toBe(true);
+
+    expect(loadMigrationNoticeSeen()).toBe(false);
+    saveMigrationNoticeSeen(true);
+    expect(loadMigrationNoticeSeen()).toBe(true);
+    saveMigrationNoticeSeen(false);
+    expect(loadMigrationNoticeSeen()).toBe(false);
   });
 });

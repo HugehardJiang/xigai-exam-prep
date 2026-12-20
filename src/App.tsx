@@ -1,3 +1,4 @@
+import { ArrowRightLeft, ExternalLink, X } from 'lucide-react';
 import { AnimatePresence, MotionConfig, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import bundledQuestionsRaw from './data/questions.json';
@@ -35,6 +36,7 @@ import {
   type DailyStats,
   EBBINGHAUS_INTERVALS_MS,
   type FontScale,
+  NEW_SIZHENG_URL,
   QQ_GROUP_NUMBER,
   STORAGE_KEYS,
   applyAnswerRecord,
@@ -51,6 +53,7 @@ import {
   loadFontScale,
   loadLastSection,
   loadMasteredPoints,
+  loadMigrationNoticeSeen,
   loadOnboardingSeen,
   loadQuestionVotes,
   loadRecords,
@@ -74,6 +77,7 @@ import {
   saveFontScale,
   saveLastSection,
   saveMasteredPoints,
+  saveMigrationNoticeSeen,
   saveOnboardingSeen,
   saveQuestionVotes,
   saveRecords,
@@ -90,6 +94,7 @@ import { decryptVaultWithPasscode, decryptVaultWithRawKey } from './utils/vaultC
 import { BackupModal } from './components/BackupModal';
 import { CloudSyncModal } from './components/CloudSyncModal';
 import { CommunityModal } from './components/CommunityModal';
+import { MigrationModal } from './components/MigrationModal';
 import { BuugooLogo, Drawer, StatusPill } from './components/bui';
 import { ConfettiBurst } from './components/ConfettiBurst';
 import { HeaderToolsPopover, LeftFocusDock } from './components/FocusToolsDock';
@@ -266,6 +271,10 @@ export default function App() {
   const [cloudSyncModalOpen, setCloudSyncModalOpen] = useState(false);
   const [communitySeen, setCommunitySeen] = useState<boolean>(() => loadCommunityPromptSeen());
   const [communityManualOpen, setCommunityManualOpen] = useState(false);
+  const [migrationSeen, setMigrationSeen] = useState<boolean>(() => loadMigrationNoticeSeen());
+  const [migrationWasUnseenAtBoot] = useState<boolean>(() => !loadMigrationNoticeSeen());
+  const [migrationManualOpen, setMigrationManualOpen] = useState(false);
+  const [migrationBannerDismissed, setMigrationBannerDismissed] = useState(false);
 
   useEffect(() => {
     if (!VAULT_ENABLED) return;
@@ -1191,8 +1200,34 @@ export default function App() {
     setBackupModalOpen(true);
   }, []);
 
+  const migrationAutoOpen =
+    !migrationSeen &&
+    !showSplash &&
+    !onboardingOpen &&
+    !setupModalOpen &&
+    !vaultModalOpen &&
+    !backupModalOpen &&
+    !cloudSyncModalOpen &&
+    !searchModalOpen &&
+    getQueryParam('tour') !== '1';
+
+  const migrationModalOpen = migrationManualOpen || migrationAutoOpen;
+
+  const handleCloseMigrationModal = useCallback(() => {
+    saveMigrationNoticeSeen(true);
+    setMigrationSeen(true);
+    setMigrationManualOpen(false);
+  }, []);
+
+  const handleOpenMigrationModal = useCallback(() => {
+    playSoftClick(soundEnabled);
+    setMigrationManualOpen(true);
+  }, [soundEnabled]);
+
   const communityAutoOpen =
     !communitySeen &&
+    !migrationWasUnseenAtBoot &&
+    !migrationModalOpen &&
     !showSplash &&
     !onboardingOpen &&
     !setupModalOpen &&
@@ -1323,6 +1358,52 @@ export default function App() {
             vaultUnlocked={VAULT_ENABLED && Boolean(vaultData)}
             onSecretTrigger={VAULT_ENABLED ? handleSecretTrigger : undefined}
           />
+
+          {!zenMode && !searchDrill && !migrationBannerDismissed && (
+            <div
+              role="region"
+              aria-label="新站迁移提示"
+              className="border-b border-amber-200/80 bg-amber-50/85 dark:border-amber-500/20 dark:bg-amber-950/30"
+            >
+              <div className="mx-auto flex max-w-[1380px] flex-wrap items-center justify-between gap-2 px-3 py-2 text-xs text-amber-950 sm:px-6 dark:text-amber-100">
+                <div className="flex min-w-0 flex-1 items-center gap-2">
+                  <ArrowRightLeft
+                    aria-hidden="true"
+                    className="size-3.5 shrink-0 text-amber-700 dark:text-amber-300"
+                  />
+                  <span className="truncate">
+                    习概与马原已合并升级至新站「布谷思政通」，当前独立站可继续使用但不再更新
+                  </span>
+                </div>
+                <div className="flex shrink-0 items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleOpenMigrationModal}
+                    className="inline-flex h-6 cursor-pointer items-center rounded-full border border-amber-300/90 bg-white/90 px-2.5 text-[11px] font-medium text-amber-950 transition-colors duration-150 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:border-amber-500/30 dark:bg-zinc-900/90 dark:text-amber-100 dark:hover:bg-amber-900/40"
+                  >
+                    生成转移码
+                  </button>
+                  <a
+                    href={NEW_SIZHENG_URL}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex h-6 items-center gap-1 rounded-full bg-zinc-900 px-2.5 text-[11px] font-medium text-white transition-colors duration-150 hover:bg-zinc-800 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-zinc-400 dark:bg-zinc-100 dark:text-zinc-950 dark:hover:bg-zinc-200"
+                  >
+                    <span>前往新站</span>
+                    <ExternalLink aria-hidden="true" className="size-3" />
+                  </a>
+                  <button
+                    type="button"
+                    onClick={() => setMigrationBannerDismissed(true)}
+                    aria-label="暂时收起迁移提示"
+                    className="inline-flex size-6 cursor-pointer items-center justify-center rounded-full text-amber-800/70 transition-colors duration-150 hover:bg-amber-200/60 hover:text-amber-950 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:text-amber-200/70 dark:hover:bg-amber-900/40 dark:hover:text-amber-100"
+                  >
+                    <X aria-hidden="true" className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
 
           <main className="pb-12">
             {searchDrill ? (
@@ -1480,6 +1561,20 @@ export default function App() {
                 <span>QQ 交流群：</span>
                 <span className="bui-mono font-medium tabular-nums">{QQ_GROUP_NUMBER}</span>
               </button>
+              <span
+                aria-hidden="true"
+                className="hidden text-zinc-300 sm:inline dark:text-zinc-700"
+              >
+                ·
+              </span>
+              <button
+                type="button"
+                onClick={handleOpenMigrationModal}
+                className="inline-flex cursor-pointer items-center gap-1 rounded-full px-2.5 py-0.5 text-amber-700 transition-colors duration-150 hover:bg-amber-50 hover:text-amber-900 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-400 dark:text-amber-300 dark:hover:bg-amber-950/40 dark:hover:text-amber-200"
+              >
+                <ArrowRightLeft aria-hidden="true" className="size-3" />
+                <span>升级新站 · 迁移进度 (sz.buugoo.com)</span>
+              </button>
             </footer>
           </main>
 
@@ -1583,6 +1678,16 @@ export default function App() {
           open={communityModalOpen}
           onClose={handleCloseCommunityModal}
           onPersistSeen={handlePersistCommunitySeen}
+          onNotify={notify}
+        />
+
+        <MigrationModal
+          open={migrationModalOpen}
+          records={records}
+          examHistory={examHistory}
+          customNotesMap={customNotes}
+          examDate={examDate}
+          onClose={handleCloseMigrationModal}
           onNotify={notify}
         />
 
